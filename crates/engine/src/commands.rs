@@ -408,6 +408,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("impose.inks", "Ink manager…", IMPOSING, None, Printing, "swatch-book"),
     c("impose.booklet", "Create booklet…", IMPOSING, None, Printing, "book-open"),
     c("impose.add_bleed", "Add bleed…", IMPOSING, None, Printing, "square-dashed"),
+    c("impose.outline_text", "Outline all text", IMPOSING, None, Printing, "type"),
     c("impose.shuffle", "Shuffle even/odd pages…", IMPOSING, None, Printing, "arrow-left-right"),
     c("impose.reverse", "Reverse pages…", IMPOSING, None, Printing, "arrow-up-down"),
     c("impose.trim_shift", "Trim and shift…", IMPOSING, None, Printing, "move"),

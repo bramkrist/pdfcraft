@@ -108,6 +108,7 @@ use dialogs::impose_ui;
 use dialogs::inks_ui;
 use dialogs::manual_ui;
 use dialogs::marks_ui;
+use dialogs::outline_ui;
 use dialogs::pageboxes;
 use dialogs::pagetools_ui;
 use dialogs::palette;

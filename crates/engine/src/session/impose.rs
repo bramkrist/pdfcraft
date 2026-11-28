@@ -80,6 +80,41 @@ impl Session {
         crate::impose::bleed_document(&cos, spec, content).map_err(|e| EditError::Print(e.to_string()))
     }
 
+    /// The thin white strips along the edges of each page of document `id` that has any (see
+    /// `pdfcraft_impose::find_edge_defects`): what a smart bleed would cover. The document is not
+    /// changed. The same permissions and layer rules apply as for [`Session::impose_pdf`].
+    pub fn edge_defects(
+        &self,
+        id: DocId,
+        params: &crate::impose::EdgeParams,
+        content: print::Content,
+    ) -> Result<Vec<crate::bleed_edges::PageEdges>, EditError> {
+        let cos = self.imposition_source(id)?;
+        let config = self.get(id).ok_or(EditError::NoDocument)?.config.clone();
+        crate::guard(|| crate::bleed_edges::scan_edges(&cos, &config, content, params)).map_err(EditError::Print)?.map_err(EditError::Print)
+    }
+
+    /// [`Session::bleed_pdf`] after looking for thin white strips along the page edges (see
+    /// [`Session::edge_defects`]): with `fix` they are covered, so the bleed neither mirrors a gap
+    /// nor leaves it on the trim; without it the bleed is the plain one. Returns the PDF and the
+    /// strips found.
+    pub fn bleed_smart_pdf(
+        &self,
+        id: DocId,
+        spec: &crate::impose::AddBleed,
+        params: &crate::impose::EdgeParams,
+        fix: bool,
+        content: print::Content,
+    ) -> Result<(Vec<u8>, Vec<crate::bleed_edges::PageEdges>), EditError> {
+        let cos = self.imposition_source(id)?;
+        let config = self.get(id).ok_or(EditError::NoDocument)?.config.clone();
+        let found =
+            crate::guard(|| crate::bleed_edges::scan_edges(&cos, &config, content, params)).map_err(EditError::Print)?.map_err(EditError::Print)?;
+        let fixes = if fix { crate::bleed_edges::fixes(&found, pdfcraft_print::page_sizes(&cos).len()) } else { Vec::new() };
+        let pdf = crate::impose::bleed_document_with(&cos, spec, &fixes, content).map_err(|e| EditError::Print(e.to_string()))?;
+        Ok((pdf, found))
+    }
+
     /// Document `id` run through a page tool (`pdfcraft-impose`: reverse, shuffle even/odd pages,
     /// trim and shift, tile pages), as a new PDF; the document is not changed. The same
     /// permissions and layer rules apply as for [`Session::impose_pdf`].
@@ -117,7 +152,7 @@ impl Session {
     }
 
     /// The document as imposition reads it: printing permitted, layers as shown.
-    fn imposition_source(&self, id: DocId) -> Result<pdfcraft_cos::Document, EditError> {
+    pub(crate) fn imposition_source(&self, id: DocId) -> Result<pdfcraft_cos::Document, EditError> {
         let doc = self.get(id).ok_or(EditError::NoDocument)?;
         if !doc.allows_printing() {
             return Err(EditError::NotPermitted("printing"));

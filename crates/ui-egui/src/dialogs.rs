@@ -16,6 +16,7 @@ pub(super) mod impose_ui;
 pub(super) mod inks_ui;
 pub(super) mod manual_ui;
 pub(super) mod marks_ui;
+pub(super) mod outline_ui;
 pub(super) mod pageboxes;
 pub(super) mod pagetools_ui;
 pub(super) mod palette;

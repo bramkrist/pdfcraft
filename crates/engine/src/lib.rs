@@ -14,6 +14,7 @@
 
 pub mod actions;
 pub mod autotag;
+pub mod bleed_edges;
 mod bookmarks;
 pub mod build_info;
 pub mod camera;
@@ -24,6 +25,10 @@ pub mod commands;
 mod comments;
 pub mod compare;
 mod copy_image;
+mod outlining;
+pub use outlining::{Kept as OutlineKept, OutlineReport, outline_pdf_bytes};
+#[cfg(test)]
+mod bleed_edges_tests;
 pub mod cutting;
 #[cfg(test)]
 mod cutting_tests;
@@ -42,6 +47,8 @@ pub mod model3d;
 pub mod ocr;
 mod open;
 pub mod optimizer;
+#[cfg(test)]
+mod outlining_tests;
 mod page_filter;
 mod pictures;
 pub mod print_raster;

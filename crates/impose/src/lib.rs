@@ -32,15 +32,17 @@ mod booklet;
 mod cut;
 #[cfg(test)]
 mod cut_tests;
+mod edges;
 mod manual;
 mod pages;
 
-pub use bleed::{AddBleed, BleedMethod, add_bleed};
+pub use bleed::{AddBleed, BleedMethod, Side, add_bleed, add_bleed_with};
 pub use booklet::{Align, Binding, Booklet, LastSignature, booklet};
 pub use cut::{
     CutRequest, CutSpec, CutterFile, CutterSpec, Outline, Raster, apply_cutter, cut_requests, place_cuts, placement_scale, trace_page,
     trace_resolution,
 };
+pub use edges::{Defect, EdgeParams, EdgeRaster, find_edge_defects};
 pub use manual::{Manual, ManualPage, manual};
 pub use pages::{Arrange, MAX_TILES_PER_PAGE, PageSet, Shift, Shuffle, Tile, Trim, TrimShift, reverse, shuffle, shuffle_order, tile, trim_and_shift};
 /// Contour tracing, for the settings of [`CutSpec`] (`Holes`, `Background`) and the tracer itself.
@@ -754,7 +756,13 @@ pub fn manual_document(src: &Document, spec: &Manual, content: Content) -> Resul
 /// Add bleed to every page of `src` by `spec` and write the pages (each with a `TrimBox` at the
 /// old edge) as a PDF (see [`impose_document`] for annotations and encryption).
 pub fn bleed_document(src: &Document, spec: &AddBleed, content: Content) -> Result<Vec<u8>, DocumentError> {
-    let sheets = add_bleed(&pdfcraft_print::page_sizes(src), spec)?;
+    bleed_document_with(src, spec, &[], content)
+}
+
+/// [`bleed_document`] with the thin white strips found along each page's edges (`fixes[page]`)
+/// covered (see [`add_bleed_with`]).
+pub fn bleed_document_with(src: &Document, spec: &AddBleed, fixes: &[Vec<Defect>], content: Content) -> Result<Vec<u8>, DocumentError> {
+    let sheets = add_bleed_with(&pdfcraft_print::page_sizes(src), spec, fixes)?;
     Ok(pdfcraft_print::impose_sheets(src, &sheets, content)?)
 }
 

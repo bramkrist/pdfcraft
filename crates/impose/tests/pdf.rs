@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use pdfcraft_cos::Document;
-use pdfcraft_impose::{Duplex, Manual, ManualPage, Margins, StepRepeat, impose_document, manual_document};
+use pdfcraft_impose::{
+    AddBleed, BleedMethod, Defect, Duplex, Manual, ManualPage, Margins, Side, StepRepeat, bleed_document_with, impose_document, manual_document,
+};
 use pdfcraft_print::Content;
 use pdfcraft_render::{PageRenderer, RenderConfig, RenderRequest, RenderedPage, RequestKind};
 
@@ -305,4 +307,26 @@ fn page_tools_reverse_turn_trim_and_tile_real_pages() {
     assert_eq!((t.width, t.height), (50, 60));
     assert_eq!(rgb(&t, 25, 55), RED, "page 2's bottom strip");
     assert_eq!(rgb(&t, 25, 20), BLUE);
+}
+
+#[test]
+fn a_smart_bleed_does_not_carry_the_white_gap_of_the_edge_out_into_the_bleed() {
+    // Blue artwork that stops 1 pt short of the right edge, with a red band near it.
+    let src = pdf(&[(100, 60, "0 0 1 rg 0 0 99 60 re f 1 0 0 rg 90 0 8 60 re f")]);
+    let doc = Document::open(Arc::new(src)).expect("open");
+    let spec = AddBleed::uniform(10.0, BleedMethod::Mirror);
+    // Sheet x = page x + 10, so the gap is sheet column 109 and the bleed starts at column 110.
+    let (gap, bleed, y) = (109, 110, 40);
+
+    let plain = bleed_document_with(&doc, &spec, &[], Content::Document).expect("plain");
+    let page = render(&plain, 0);
+    assert_eq!((rgb(&page, gap, y), rgb(&page, bleed, y)), (WHITE, WHITE), "the gap is mirrored into the bleed");
+
+    let fixes = vec![vec![Defect { side: Side::Right, from: 0.0, to: 1.5 }]];
+    let smart = bleed_document_with(&doc, &spec, &fixes, Content::Document).expect("smart");
+    let page = render(&smart, 0);
+    // The red band is mirrored about x = 98.5, so it reaches the gap and the bleed beyond it.
+    assert_eq!((rgb(&page, gap, y), rgb(&page, bleed, y)), (RED, RED));
+    // Everything else on the trim is as it was.
+    assert_eq!(rgb(&page, 50, y), BLUE);
 }

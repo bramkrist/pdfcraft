@@ -237,6 +237,7 @@ const IMPOSING: &[&str] = &[
     "impose.booklet",
     SEP,
     "impose.add_bleed",
+    "impose.outline_text",
     "impose.inks",
     SEP,
     "impose.shuffle",

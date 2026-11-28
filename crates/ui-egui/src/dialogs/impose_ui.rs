@@ -129,6 +129,8 @@ pub struct ImposeDraft {
     pub signature: usize,
     pub full_last: bool,
     pub rtl: bool,
+    /// Turn all text of the imposed document into outlines.
+    pub outline_text: bool,
     pub auto_sheet: bool,
     pub scale: bool,
     pub spine: bool,
@@ -148,6 +150,7 @@ impl Default for ImposeDraft {
             screen: 0,
             bleed: 0.0,
             duplex: None,
+            outline_text: false,
             stack_copies: 0,
             spacing: Spacing::Simple,
             edge: 5.0 * MM,
@@ -869,6 +872,10 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, kind: I
         });
     });
     ui.add_space(12.0);
+    if d.screen == last {
+        ui.add(widgets::checkbox(&mut d.outline_text, tl!("Outline all text (opens without its fonts)")));
+        ui.add_space(6.0);
+    }
     let (mut finish, mut cancel) = (false, false);
     let ok = d.summary(kind, &sizes).is_ok();
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -916,13 +923,17 @@ pub(crate) fn finish(app: &mut PdfCraftApp, kind: ImposeKind) {
             Err(e) => Err(e),
         },
     };
+    let made = made.and_then(|bytes| crate::outline_ui::apply(app.impose_draft.outline_text, bytes));
     match made {
-        Ok(bytes) => {
+        Ok((bytes, said)) => {
             let two = kind == ImposeKind::Booklet && app.impose_draft.two_up;
             let name = format!("{stem}{}{}.pdf", kind.suffix(), if two { "_2UP" } else { "" });
             match app.open_bytes(&name, None, bytes) {
                 Ok(()) => {
                     app.impose_draft.screen = 0;
+                    if let Some(said) = said {
+                        app.notify(said);
+                    }
                     if !plts.is_empty() {
                         app.save_cutter_files(plts);
                     }

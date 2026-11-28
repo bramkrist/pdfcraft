@@ -44,7 +44,7 @@ const MATRIX_TOLERANCE: f64 = 1e-3;
 pub struct OutlineReport {
     /// Text objects turned into paths.
     pub outlined: usize,
-    /// Glyphs turned into paths.
+    /// Glyphs turned into paths (those of the text objects left as text are not counted).
     pub glyphs: usize,
     /// Text objects left as text, with the page and why.
     pub kept: Vec<Kept>,
@@ -452,6 +452,7 @@ impl<'a> Walker<'a> {
         let mut out = String::new();
         let mut uses: Vec<String> = Vec::new();
         let mut why: Option<String> = None;
+        let first_glyph = self.next;
         let ctm = affine(&st.ctm);
         let mut ts = st.text.clone();
         for op in block {
@@ -532,6 +533,7 @@ impl<'a> Walker<'a> {
             plan.uses.extend(uses);
             plan.edits.push((first.span.start..last.span.end, out));
             self.report.outlined += 1;
+            self.report.glyphs += self.next.saturating_sub(first_glyph);
         }
     }
 
@@ -643,7 +645,7 @@ pub fn outline_text(pdf: Vec<u8>) -> Result<(Vec<u8>, OutlineReport), String> {
         }
         planned = w.planned;
         report.outlined += w.report.outlined;
-        report.glyphs += total;
+        report.glyphs += w.report.glyphs;
         report.kept.extend(w.report.kept);
         for (target, plan) in w.plans {
             if plan.edits.is_empty() {

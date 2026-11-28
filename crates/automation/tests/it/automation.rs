@@ -5519,6 +5519,132 @@ fn adding_bleed_through_tools() {
     assert!(!dir.join("x.pdf").exists(), "a refused layout writes nothing");
 }
 
+/// One page, 100 x 60 pt: blue artwork that stops 0.5 pt short of the right edge.
+fn gap_pdf() -> Vec<u8> {
+    let content = "0 0.3 0.8 rg 0 0 99.5 60 re f 1 0 0 rg 90 0 8 60 re f";
+    let objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 60] /Contents 4 0 R >>".to_string(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+    ];
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offs = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offs.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let x = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for o in offs {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{x}\n%%EOF\n", objs.len() + 1).as_bytes());
+    out
+}
+
+#[test]
+fn smart_bleed_reports_and_covers_a_white_gap_at_the_page_edge() {
+    let dir = workdir("smartbleed");
+    std::fs::write(dir.join("gap.pdf"), gap_pdf()).unwrap();
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "gap.pdf" }))["doc"].as_u64().unwrap();
+
+    // Off (the default): nothing is looked for and nothing is said.
+    let off = ok(&mut a, "doc_bleed", json!({ "doc": doc, "bleed_mm": 3, "path": "off.pdf" }));
+    assert!(off.get("edge_strips").is_none(), "{off}");
+
+    // Check: the strip is reported, and the bleed is the plain one.
+    let check = ok(&mut a, "doc_bleed", json!({ "doc": doc, "bleed_mm": 3, "edges": "check", "path": "check.pdf" }));
+    let strips = check["edge_strips"].as_array().expect("a list");
+    assert_eq!(strips.len(), 1, "{check}");
+    assert_eq!((strips[0]["page"].as_u64(), strips[0]["side"].as_str(), strips[0]["touches_edge"].as_bool()), (Some(1), Some("right"), Some(true)));
+    let width = strips[0]["width_mm"].as_f64().unwrap();
+    assert!((0.17..0.3).contains(&width), "0.5 pt is 0.18 mm; measured {width}");
+    assert_eq!(check["edge_strips_covered"], json!(false));
+    assert_eq!(check["bytes"], off["bytes"], "check changes nothing in the file");
+
+    // Fix: the same strip is reported and covered, which adds the placements that cover it.
+    let fix = ok(&mut a, "doc_bleed", json!({ "doc": doc, "bleed_mm": 3, "edges": "fix", "path": "fix.pdf" }));
+    assert_eq!(fix["edge_strips"], check["edge_strips"]);
+    assert_eq!(fix["edge_strips_covered"], json!(true));
+    assert_ne!(fix["bytes"], off["bytes"]);
+
+    for bad in [
+        json!({ "doc": doc, "bleed_mm": 3, "edges": "heal", "path": "x.pdf" }),
+        json!({ "doc": doc, "bleed_mm": 3, "edges": "fix", "edge_zone_mm": 0, "path": "x.pdf" }),
+        json!({ "doc": doc, "bleed_mm": 3, "edges": "fix", "method": "scale", "path": "x.pdf" }),
+    ] {
+        assert!(matches!(a.call("doc_bleed", &bad), Err(ToolError::InvalidArgs(_))), "{bad}");
+    }
+    assert!(!dir.join("x.pdf").exists(), "a refused request writes nothing");
+}
+
+/// One page with "Hello" in an embedded TrueType font and "Plain" in Helvetica, which is not embedded.
+fn text_pdf() -> Vec<u8> {
+    let font = include_bytes!("../../../../assets/fonts/Inter-Regular.ttf");
+    let widths: Vec<String> = (32..=126).map(|_| "600".to_string()).collect();
+    let content = "BT /F1 24 Tf 20 100 Td (Hello) Tj ET BT /F2 12 Tf 20 50 Td (Plain) Tj ET";
+    let mut objs: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 150] /Resources << /Font << /F1 5 0 R /F2 8 0 R >> >> /Contents 4 0 R >>".to_vec(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()).into_bytes(),
+        format!("<< /Type /Font /Subtype /TrueType /BaseFont /AAAAAA+Inter /FirstChar 32 /LastChar 126 /Widths [{}] /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R >>", widths.join(" ")).into_bytes(),
+        b"<< /Type /FontDescriptor /FontName /AAAAAA+Inter /Flags 32 /FontBBox [-500 -300 1500 1000] /ItalicAngle 0 /Ascent 900 /Descent -200 /CapHeight 700 /StemV 80 /FontFile2 7 0 R >>".to_vec(),
+    ];
+    let mut ff = format!("<< /Length {} /Length1 {} >>\nstream\n", font.len(), font.len()).into_bytes();
+    ff.extend_from_slice(font);
+    ff.extend_from_slice(b"\nendstream");
+    objs.push(ff);
+    objs.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offs = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offs.push(out.len());
+        out.extend(format!("{} 0 obj\n", i + 1).as_bytes());
+        out.extend_from_slice(o);
+        out.extend(b"\nendobj\n");
+    }
+    let x = out.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for o in offs {
+        out.extend(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{x}\n%%EOF\n", objs.len() + 1).as_bytes());
+    out
+}
+
+#[test]
+fn outlining_text_through_tools() {
+    let dir = workdir("outlinetext");
+    std::fs::write(dir.join("text.pdf"), text_pdf()).unwrap();
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "text.pdf" }))["doc"].as_u64().unwrap();
+
+    let r = ok(&mut a, "doc_outline_text", json!({ "doc": doc, "path": "o.pdf" }));
+    assert_eq!((r["outlined"].as_u64(), r["glyphs"].as_u64()), (Some(1), Some(5)), "{r}");
+    let kept = r["kept"].as_array().expect("a list");
+    assert_eq!(kept.len(), 1, "the font that is not embedded stays text: {r}");
+    assert_eq!(kept[0]["page"], json!(1));
+    assert!(dir.join("o.pdf").exists());
+
+    // The same, as an option of the tools that write a print-ready file.
+    let bleed = ok(&mut a, "doc_bleed", json!({ "doc": doc, "bleed_mm": 3, "outline_text": true, "path": "b.pdf" }));
+    assert_eq!(bleed["text"]["outlined"], json!(1), "{bleed}");
+    let plain = ok(&mut a, "doc_bleed", json!({ "doc": doc, "bleed_mm": 3, "path": "p.pdf" }));
+    assert!(plain.get("text").is_none(), "off by default: {plain}");
+    let imposed = ok(&mut a, "doc_impose", json!({ "doc": doc, "sheet": "A4", "outline_text": true, "path": "i.pdf" }));
+    assert!(imposed["text"]["outlined"].as_u64().unwrap() >= 1, "{imposed}");
+    assert!(imposed["text"]["glyphs"].as_u64().unwrap() >= 5, "{imposed}");
+
+    assert!(matches!(
+        a.call("doc_bleed", &json!({ "doc": doc, "bleed_mm": 3, "outline_text": "yes", "path": "x.pdf" })),
+        Err(ToolError::InvalidArgs(_))
+    ));
+    assert!(!dir.join("x.pdf").exists());
+}
+
 #[test]
 fn page_tools_through_tools() {
     let dir = workdir("pagetools");

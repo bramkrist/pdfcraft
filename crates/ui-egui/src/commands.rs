@@ -448,6 +448,7 @@ impl PdfCraftApp {
                 self.dialog = Some(Dialog::ImposeInks);
             }
             "impose.add_bleed" => self.dialog = Some(Dialog::AddBleed),
+            "impose.outline_text" => crate::outline_ui::run(self),
             "impose.shuffle" | "impose.reverse" | "impose.trim_shift" | "impose.tile" => {
                 self.page_tools_draft.kind = match id {
                     "impose.reverse" => crate::pagetools_ui::ToolKind::Reverse,

@@ -30,6 +30,30 @@ fn bad(m: impl Into<String>) -> ToolError {
     ToolError::InvalidArgs(m.into())
 }
 
+/// What outlining the text did, as the tools report it.
+fn outline_json(r: &pdfcraft_engine::OutlineReport) -> Value {
+    // The same reason on the same page, said once with how many text objects it covers.
+    let mut groups: Vec<(usize, &str, usize)> = Vec::new();
+    for k in &r.kept {
+        match groups.iter_mut().find(|g| g.0 == k.page && g.1 == k.reason) {
+            Some(g) => g.2 = g.2.saturating_add(1),
+            None => groups.push((k.page, &k.reason, 1)),
+        }
+    }
+    let kept: Vec<Value> = groups.iter().map(|(page, reason, count)| json!({ "page": page, "reason": reason, "count": count })).collect();
+    json!({ "outlined": r.outlined, "glyphs": r.glyphs, "kept": kept })
+}
+
+/// With `outline_text` set, the finished PDF `bytes` with its text turned into outlines and the
+/// report of what was done; otherwise `bytes` as they are.
+fn outlined(a: &Args, bytes: Vec<u8>) -> Result<(Vec<u8>, Option<Value>)> {
+    if !a.opt_bool("outline_text")?.unwrap_or(false) {
+        return Ok((bytes, None));
+    }
+    let (out, report) = pdfcraft_engine::outline_pdf_bytes(bytes).map_err(failed)?;
+    Ok((out, Some(outline_json(&report))))
+}
+
 /// The sheet in points: a named size or `sheet_width_mm` x `sheet_height_mm`, turned to landscape
 /// when `landscape` is set.
 fn sheet_size(a: &Args) -> Result<(f64, f64)> {
@@ -278,6 +302,7 @@ impl Automation {
             }
             None => (self.session.impose_pdf(id, &spec, content).map_err(failed)?, None, Vec::new()),
         };
+        let (bytes, text) = outlined(a, bytes)?;
         write_atomic(&path, &bytes)?;
         // The cutter's files go beside the PDF: the same folder, so inside whatever root it is in.
         let mut written = Vec::new();
@@ -287,6 +312,9 @@ impl Automation {
             written.push(json!({ "path": at.to_string_lossy(), "bytes": file.bytes.len() }));
         }
         let mut out = json!({ "sheets": sheets.len(), "up": up, "bytes": bytes.len(), "path": path.to_string_lossy() });
+        if let Some(text) = text {
+            out["text"] = text;
+        }
         if let (Some(stats), Some(cut)) = (stats, &cut) {
             // `empty` traces found nothing to cut (blank pages, or an offset that left nothing).
             out["cut"] = json!({ "paths": stats.paths, "traces": stats.traces, "empty": stats.empty, "spot": cut.paint.name });
@@ -498,6 +526,19 @@ impl Automation {
         Ok(json!({ "pages": sheets.len(), "first_page_mm": [first.0 / MM, first.1 / MM], "bytes": bytes.len(), "path": path.to_string_lossy() }))
     }
 
+    /// `doc_outline_text`: save a copy of the document with every glyph of an embedded font turned
+    /// into a path, so it opens anywhere without its fonts.
+    pub(crate) fn doc_outline_text(&mut self, a: &Args) -> Result<Value> {
+        let doc = self.doc(a)?;
+        let (bytes, report) = self.session.outline_pdf(doc.id).map_err(failed)?;
+        let path = self.resolve(a.str("path")?, true)?;
+        write_atomic(&path, &bytes)?;
+        let mut out = outline_json(&report);
+        out["bytes"] = json!(bytes.len());
+        out["path"] = json!(path.to_string_lossy());
+        Ok(out)
+    }
+
     /// `doc_bleed`: add bleed around every page and save the print-ready PDF.
     pub(crate) fn doc_bleed(&mut self, a: &Args) -> Result<Value> {
         let doc = self.doc(a)?;
@@ -515,10 +556,51 @@ impl Automation {
         };
         let content = content_arg(a)?;
         let sheets = impose::add_bleed(&sizes, &spec).map_err(|e| bad(e.to_string()))?;
-        let bytes = self.session.bleed_pdf(id, &spec, content).map_err(failed)?;
+        // Smart bleed: look for thin white strips along the page edges; `fix` covers them.
+        let fix = match a.opt_str("edges")?.unwrap_or("off") {
+            "off" => None,
+            "check" => Some(false),
+            "fix" => Some(true),
+            e => return Err(bad(format!("unknown edges {e:?}"))),
+        };
+        if fix.is_some() && spec.method == BleedMethod::Scale {
+            return Err(bad("edges check/fix needs method \"mirror\"; a scaled bleed cannot cover an edge strip".to_string()));
+        }
+        let params = impose::EdgeParams { zone_mm: a.opt_num("edge_zone_mm")?.unwrap_or(10.0), max_mm: a.opt_num("edge_max_mm")?.unwrap_or(1.0) };
+        if !(params.zone_mm.is_finite() && params.zone_mm > 0.0 && params.max_mm.is_finite() && params.max_mm > 0.0) {
+            return Err(bad("edge_zone_mm and edge_max_mm must be greater than zero".to_string()));
+        }
+        let (bytes, found) = match fix {
+            None => (self.session.bleed_pdf(id, &spec, content).map_err(failed)?, Vec::new()),
+            Some(fix) => self.session.bleed_smart_pdf(id, &spec, &params, fix, content).map_err(failed)?,
+        };
+        let (bytes, text) = outlined(a, bytes)?;
         let path = self.resolve(a.str("path")?, true)?;
         write_atomic(&path, &bytes)?;
         let first = sheets.first().map(|s| s.size).unwrap_or_default();
-        Ok(json!({ "pages": sheets.len(), "first_page_mm": [first.0 / MM, first.1 / MM], "bytes": bytes.len(), "path": path.to_string_lossy() }))
+        let strips: Vec<Value> = found
+            .iter()
+            .flat_map(|p| {
+                p.defects.iter().map(move |d| {
+                    let side = match d.side {
+                        impose::Side::Left => "left",
+                        impose::Side::Bottom => "bottom",
+                        impose::Side::Right => "right",
+                        impose::Side::Top => "top",
+                    };
+                    json!({ "page": p.page + 1, "side": side, "from_mm": d.from / MM, "to_mm": d.to / MM, "width_mm": d.width() / MM, "touches_edge": d.touches_edge() })
+                })
+            })
+            .collect();
+        let mut out =
+            json!({ "pages": sheets.len(), "first_page_mm": [first.0 / MM, first.1 / MM], "bytes": bytes.len(), "path": path.to_string_lossy() });
+        if let Some(text) = text {
+            out["text"] = text;
+        }
+        if fix.is_some() {
+            out["edge_strips"] = Value::Array(strips);
+            out["edge_strips_covered"] = Value::Bool(fix == Some(true));
+        }
+        Ok(out)
     }
 }

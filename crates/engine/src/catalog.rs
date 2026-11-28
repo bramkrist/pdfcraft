@@ -419,6 +419,7 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
                 item("Ink manager", "swatch-book", "impose.inks", Ready),
                 item("Create booklet", "book-open", "impose.booklet", Ready),
                 item("Add bleed", "square-dashed", "impose.add_bleed", Ready),
+                item("Outline all text", "type", "impose.outline_text", Ready),
                 item("Shuffle even/odd pages", "arrow-left-right", "impose.shuffle", Ready),
                 item("Reverse pages", "arrow-up-down", "impose.reverse", Ready),
                 item("Trim and shift", "move", "impose.trim_shift", Ready),
