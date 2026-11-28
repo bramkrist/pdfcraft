@@ -141,6 +141,7 @@ root.innerHTML = `
     </div>
     <div class="nav" id="navbar"><button type="button" id="prev" aria-label="Sebelumnya">‹</button><span id="pos"></span><button type="button" id="next" aria-label="Berikutnya">›</button></div>
     <div class="actions">
+      <label class="check" id="outwrap"><input type="checkbox" id="outline-out"> Outline semua teks di hasil (tanpa font, aman dibuka di Illustrator)</label>
       <label class="check ack" id="ackwrap" hidden><input type="checkbox" id="ack"> File ada masalah merah. Saya sudah cek dan tetap lanjut.</label>
       <button type="button" class="btn" id="apply" disabled>Terapkan ke tab baru</button>
       <button type="button" class="btn ghost" id="download" disabled>Download tab ini</button>
@@ -2160,12 +2161,24 @@ async function apply() {
       label += ` 2 buku di ${two.name}`;
       tags.push('2UP');
     }
+    let outlineNote = '';
+    if ($('outline-out').checked) {
+      // The finished sheets, text to curves; what cannot be (Type 3, not embedded) stays text.
+      const res = state.engine.outlineText(out.slice());
+      const rep = JSON.parse(res.report);
+      if (rep.outlined) {
+        out = res.bytes;
+        tags.push('OUTLINE');
+      }
+      const kept = rep.kept.length ? `, ${rep.kept.length} bagian tetap teks (${[...new Set(rep.kept.map((k) => k.reason))].slice(0, 3).join(', ')})` : '';
+      outlineNote = rep.outlined ? ` Outline: ${rep.outlined} blok teks${kept}.` : ` Tidak ada teks yang bisa di-outline${kept}.`;
+    }
     nd = addDoc(`${d.name} › ${label}`, out, tags);
     if (nd) {
       nd.plt = plt;
       state.view = 'doc';
       state.sheet = 0;
-      note = [`Tab baru: ${fmt(out.length / 1048576, 2)} MB · ${fmt((performance.now() - t0) / 1000, 1)} detik.${cutNote} Bisa di-layout lagi atau disimpan.`, false, true];
+      note = [`Tab baru: ${fmt(out.length / 1048576, 2)} MB · ${fmt((performance.now() - t0) / 1000, 1)} detik.${cutNote} ${outlineNote} Bisa di-layout lagi atau disimpan.`, false, true];
     }
   } catch (e) {
     note = [String(e.message || e), true];
