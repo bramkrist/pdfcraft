@@ -1949,3 +1949,19 @@ fn full_screen_neither_is_remembered_nor_hides_the_last_view() {
     view.leave_presentation();
     assert_eq!((view.fit, view.zoom, view.layout, view.continuous), (Fit::None, 0.5, PageLayout::TwoUp, false), "the remembered view");
 }
+
+/// Custom sheet sizes saved in the imposition wizards come back after a restart.
+#[test]
+fn saved_sheet_sizes_survive_a_restart() {
+    let mut app = PdfCraftApp::new();
+    app.impose_draft.custom = (330.0 * 72.0 / 25.4, 500.0 * 72.0 / 25.4);
+    assert!(app.impose_draft.save_custom_sheet());
+    let saved = app.persist();
+    let mut again = PdfCraftApp::new();
+    again.restore(&saved);
+    assert_eq!(again.impose_draft.saved_sheets.len(), 1);
+    // Garbage in the settings is ignored.
+    let mut bad = PdfCraftApp::new();
+    bad.restore(r#"{"saved_sheets": [7, "a", [0, 0], [330, 500]]}"#);
+    assert_eq!(bad.impose_draft.saved_sheets.len(), 1);
+}

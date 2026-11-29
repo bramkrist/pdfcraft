@@ -100,6 +100,8 @@ pub struct ImposeDraft {
     pub preset: usize,
     /// Custom sheet, portrait.
     pub custom: (f64, f64),
+    /// Custom sheet sizes kept for next time (width, height; portrait, in points), newest last.
+    pub saved_sheets: Vec<(f64, f64)>,
     pub orient: Orient,
     /// Most columns and rows (0: as many as fit).
     pub max_cols: usize,
@@ -162,6 +164,7 @@ impl Default for ImposeDraft {
             mark: Marks::default(),
             preset: 0,
             custom: (320.0 * MM, 480.0 * MM),
+            saved_sheets: Vec::new(),
             // Sheets stay as chosen (tall) and no rows are turned unless asked: a turned row is
             // cut the wrong way round, which matters most for two-sided work.
             orient: Orient::Tall,
@@ -267,7 +270,93 @@ fn summarize(sheets: &[Sheet]) -> Summary {
     }
 }
 
+/// How many custom sheet sizes are kept.
+pub const MAX_SAVED_SHEETS: usize = 24;
+/// The smallest and largest side of a sheet that can be kept, in points (a PDF page is at most 14 400).
+const SHEET_SIDE: std::ops::RangeInclusive<f64> = 10.0..=14_400.0;
+/// Two sheet sizes this close (a twentieth of a millimetre) are the same size.
+const SAME_SHEET: f64 = 0.05 * MM;
+
+/// A saved sheet's name: its size in centimetres, as the built-in sizes are named ("32 × 48 cm").
+pub fn sheet_label((w, h): (f64, f64)) -> String {
+    let cm = |v: f64| ((v / MM / 10.0) * 100.0).round() / 100.0;
+    format!("{} × {} cm", cm(w), cm(h))
+}
+
+/// The saved sheet sizes as settings keep them: `[width, height]` in millimetres.
+pub fn sheets_to_settings(sheets: &[(f64, f64)]) -> serde_json::Value {
+    serde_json::Value::Array(sheets.iter().map(|&(w, h)| serde_json::json!([w / MM, h / MM])).collect())
+}
+
+/// The saved sheet sizes back from settings: what is not a pair of sensible numbers is dropped,
+/// a size twice is kept once, and no more than [`MAX_SAVED_SHEETS`] (the newest) are kept.
+pub fn sheets_from_settings(v: &serde_json::Value) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for e in v.as_array().into_iter().flatten() {
+        let (Some(w), Some(h)) = (e[0].as_f64(), e[1].as_f64()) else { continue };
+        let Some(s) = sheet_from_settings(w * MM, h * MM) else { continue };
+        if !out.iter().any(|o| (o.0 - s.0).abs() < SAME_SHEET && (o.1 - s.1).abs() < SAME_SHEET) {
+            out.push(s);
+        }
+    }
+    let extra = out.len().saturating_sub(MAX_SAVED_SHEETS);
+    out.drain(..extra);
+    out
+}
+
+/// A sheet size read back from settings: finite, in range, portrait. Anything else is dropped.
+pub fn sheet_from_settings(w: f64, h: f64) -> Option<(f64, f64)> {
+    (SHEET_SIDE.contains(&w) && SHEET_SIDE.contains(&h)).then(|| (w.min(h), w.max(h)))
+}
+
 impl ImposeDraft {
+    /// The custom size, portrait.
+    fn custom_portrait(&self) -> (f64, f64) {
+        (self.custom.0.min(self.custom.1), self.custom.0.max(self.custom.1))
+    }
+
+    /// Which saved size the custom size is, if it is one.
+    pub fn saved_index(&self) -> Option<usize> {
+        let (w, h) = self.custom_portrait();
+        self.saved_sheets.iter().position(|s| (s.0 - w).abs() < SAME_SHEET && (s.1 - h).abs() < SAME_SHEET)
+    }
+
+    /// Whether the custom size can be saved: in range and not saved yet.
+    pub fn can_save_sheet(&self) -> bool {
+        // `f64::min`/`max` skip a NaN, so it is refused before the sides are put in order.
+        if !(self.custom.0.is_finite() && self.custom.1.is_finite()) {
+            return false;
+        }
+        let (w, h) = self.custom_portrait();
+        SHEET_SIDE.contains(&w) && SHEET_SIDE.contains(&h) && self.saved_index().is_none()
+    }
+
+    /// Keep the custom size for next time. When the list is full the oldest one goes.
+    pub fn save_custom_sheet(&mut self) -> bool {
+        if !self.can_save_sheet() {
+            return false;
+        }
+        self.saved_sheets.push(self.custom_portrait());
+        let extra = self.saved_sheets.len().saturating_sub(MAX_SAVED_SHEETS);
+        self.saved_sheets.drain(..extra);
+        true
+    }
+
+    /// Choose saved size `i` as the custom size.
+    pub fn use_saved_sheet(&mut self, i: usize) {
+        if let Some(&s) = self.saved_sheets.get(i) {
+            self.custom = s;
+            self.preset = PRESETS.len();
+        }
+    }
+
+    /// Forget saved size `i`; the sheet in use stays as it is.
+    pub fn forget_saved_sheet(&mut self, i: usize) {
+        if i < self.saved_sheets.len() {
+            self.saved_sheets.remove(i);
+        }
+    }
+
     /// The sheet, portrait, in points.
     pub fn portrait(&self) -> (f64, f64) {
         let (w, h) = match PRESETS.get(self.preset) {
@@ -413,6 +502,52 @@ impl ImposeDraft {
         let now = self.summary(kind, sizes).ok()?.per_sheet;
         let turned = ImposeDraft { rotate: true, ..self.clone() }.summary(kind, sizes).ok()?.per_sheet;
         (turned > now).then_some((now, turned))
+    }
+
+    /// Whether not even one cell fits the sheet, in every orientation that is allowed: the pages
+    /// (with their bleed and page scale) are bigger than what the sheet can print on.
+    pub fn too_big(&self, kind: ImposeKind, sizes: &[(f64, f64)]) -> bool {
+        if kind == ImposeKind::Booklet || sizes.is_empty() {
+            return false;
+        }
+        let wides: &[bool] = match self.orient {
+            Orient::Tall => &[false],
+            Orient::Wide => &[true],
+            Orient::Best => &[false, true],
+        };
+        wides.iter().all(|&wide| matches!(impose::step_and_repeat(sizes, &self.spec(kind, wide)), Err(impose::ImposeError::DoesNotFit { .. })))
+    }
+
+    /// The page scale in percent, to a tenth, at which the pages just fit the sheet: the largest
+    /// that does, below the scale now. `None` when the pages fit already, or when even the
+    /// smallest scale does not help (a sheet with no room left once its margins are taken).
+    pub fn fit_scale_pct(&self, kind: ImposeKind, sizes: &[(f64, f64)]) -> Option<f64> {
+        if !self.too_big(kind, sizes) {
+            return None;
+        }
+        // Only the different page sizes matter, and a handful of them: the layout is tried many times.
+        let mut distinct: Vec<(f64, f64)> = Vec::new();
+        for &s in sizes {
+            if distinct.len() < 64 && !distinct.contains(&s) {
+                distinct.push(s);
+            }
+        }
+        let fits = |pct: f64| !ImposeDraft { scale_pct: pct, ..self.clone() }.too_big(kind, &distinct);
+        let (mut lo, mut hi) = (1.0, self.scale_pct.max(1.0));
+        if !fits(lo) {
+            return None;
+        }
+        for _ in 0..16 {
+            let mid = (lo + hi) / 2.0;
+            if fits(mid) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        // Rounded down, so the tenth shown still fits.
+        let pct = (lo * 10.0).floor() / 10.0;
+        (pct >= 0.1).then_some(pct)
     }
 
     /// The summary of what Finish would make from pages of `sizes`.
@@ -603,10 +738,25 @@ fn screen_marks(ui: &mut egui::Ui, d: &mut ImposeDraft, kind: ImposeKind, unit: 
 }
 
 fn sheet_choice(ui: &mut egui::Ui, d: &mut ImposeDraft, unit: Unit) {
-    let cur = PRESETS.get(d.preset).map_or(tl!("Custom size"), |p| p.0);
+    let custom = d.preset >= PRESETS.len();
+    let cur = match PRESETS.get(d.preset) {
+        Some(p) => p.0.to_owned(),
+        None => d.saved_index().and_then(|i| d.saved_sheets.get(i)).map_or_else(|| tl!("Custom size").to_owned(), |&s| sheet_label(s)),
+    };
+    let saved_now = if custom { d.saved_index() } else { None };
     craft_ui::ComboBox::from_id_salt("impose-sheet").selected_text(cur).show_ui(ui, |ui| {
         for (i, p) in PRESETS.iter().enumerate() {
             ui.selectable_value(&mut d.preset, i, p.0);
+        }
+        // The custom sizes kept from before, between the built-in sizes and "Custom size".
+        let mut picked = None;
+        for (i, &s) in d.saved_sheets.iter().enumerate() {
+            if ui.selectable_label(saved_now == Some(i), sheet_label(s)).clicked() {
+                picked = Some(i);
+            }
+        }
+        if let Some(i) = picked {
+            d.use_saved_sheet(i);
         }
         ui.selectable_value(&mut d.preset, PRESETS.len(), tl!("Custom size"));
     });
@@ -617,9 +767,30 @@ fn sheet_choice(ui: &mut egui::Ui, d: &mut ImposeDraft, unit: Unit) {
     }
 }
 
+/// Under the sheet choice, for a custom size: keep it for next time, or forget it again.
+fn saved_sheet_row(ui: &mut egui::Ui, d: &mut ImposeDraft) {
+    if d.preset < PRESETS.len() {
+        return;
+    }
+    if let Some(i) = d.saved_index() {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(tl!("Saved: it is in the list of sizes.")).weak().small());
+            if ui.small_button(tl!("Forget this size")).clicked() {
+                d.forget_saved_sheet(i);
+            }
+        });
+    } else if d.can_save_sheet() {
+        let label = crate::i18n::fmt(tl!("Save {size} for next time"), &[("size", &sheet_label(d.custom_portrait()))]);
+        if ui.small_button(label).clicked() {
+            d.save_custom_sheet();
+        }
+    }
+}
+
 fn screen_sheet(ui: &mut egui::Ui, d: &mut ImposeDraft, kind: ImposeKind, unit: Unit) {
     heading(ui, tl!("Sheet size"));
     ui.horizontal(|ui| sheet_choice(ui, d, unit));
+    saved_sheet_row(ui, d);
     ui.horizontal(|ui| {
         widgets::radio_value(ui, &mut d.orient, Orient::Tall, tl!("Tall"));
         widgets::radio_value(ui, &mut d.orient, Orient::Wide, tl!("Wide"));
@@ -732,6 +903,9 @@ fn screen_booklet_sheet(ui: &mut egui::Ui, d: &mut ImposeDraft, unit: Unit) {
         }
         ui.add_enabled_ui(!d.auto_sheet, |ui| sheet_choice(ui, d, unit));
     });
+    if !d.auto_sheet {
+        saved_sheet_row(ui, d);
+    }
     heading(ui, tl!("Pages"));
     widgets::radio_value(ui, &mut d.scale, true, tl!("Scale pages to fill their half of the sheet"));
     widgets::radio_value(ui, &mut d.scale, false, tl!("Do not scale pages (100% only)"));
@@ -855,6 +1029,38 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, kind: I
         ui.vertical(|ui| {
             let s = d.summary(kind, &sizes);
             summary_ui(ui, &s, unit, t);
+            if s.is_err() && d.too_big(kind, &sizes) {
+                ui.add_space(6.0);
+                ui.set_max_width(200.0);
+                if d.screen == last {
+                    match d.fit_scale_pct(kind, &sizes) {
+                        Some(pct) => {
+                            ui.label(egui::RichText::new(tl!("The pages are bigger than the sheet. Shrink them, or choose a bigger sheet.")).small());
+                            let label = crate::i18n::fmt(tl!("Shrink to fit the sheet ({pct} %)"), &[("pct", &format!("{pct}"))]);
+                            if ui.button(label).clicked() {
+                                d.scale_pct = pct;
+                            }
+                            ui.label(egui::RichText::new(tl!("Or type your own Page scale (%).")).weak().small());
+                        }
+                        None => {
+                            ui.label(
+                                egui::RichText::new(tl!(
+                                    "The pages do not fit even when shrunk: the margins leave no room. Choose a bigger sheet or smaller margins."
+                                ))
+                                .small(),
+                            );
+                        }
+                    }
+                } else {
+                    ui.label(
+                        egui::RichText::new(tl!(
+                            "The pages are bigger than the sheet so far. On the last step you choose the sheet and can shrink the pages to fit it."
+                        ))
+                        .weak()
+                        .small(),
+                    );
+                }
+            }
             if let Some((now, turned)) = d.turn_hint(kind, &sizes) {
                 ui.add_space(6.0);
                 ui.set_max_width(200.0);
@@ -1121,5 +1327,89 @@ mod tests {
         d.two_up = false;
         assert_eq!(d.summary(ImposeKind::Booklet, &[A5; 8]).unwrap().per_sheet, 2);
         assert!(d.two_up_spec().is_none());
+    }
+    #[test]
+    fn a_custom_sheet_is_kept_once_and_chosen_again_from_the_list() {
+        let mut d = ImposeDraft { preset: PRESETS.len(), custom: (500.0 * MM, 330.0 * MM), ..Default::default() };
+        assert!(d.can_save_sheet());
+        assert!(d.save_custom_sheet());
+        // Kept tall, as the sheet is always taken.
+        assert_eq!(d.saved_sheets.len(), 1);
+        assert!((d.saved_sheets[0].0 - 330.0 * MM).abs() < 1e-9 && (d.saved_sheets[0].1 - 500.0 * MM).abs() < 1e-9);
+        assert_eq!(sheet_label(d.saved_sheets[0]), "33 × 50 cm");
+        // The same size, even typed the other way round, is not kept twice.
+        assert_eq!(d.saved_index(), Some(0));
+        assert!(!d.can_save_sheet() && !d.save_custom_sheet());
+        assert_eq!(d.saved_sheets.len(), 1);
+        // Another size is picked from the list and uses it.
+        d.preset = 0;
+        d.use_saved_sheet(0);
+        assert_eq!(d.preset, PRESETS.len());
+        assert_eq!(d.portrait(), d.saved_sheets[0]);
+        // Forgetting it leaves the sheet in use alone.
+        d.forget_saved_sheet(0);
+        assert!(d.saved_sheets.is_empty() && d.portrait() == (330.0 * MM, 500.0 * MM));
+        // Out of range does nothing.
+        d.forget_saved_sheet(7);
+        d.use_saved_sheet(7);
+        assert_eq!(d.preset, PRESETS.len());
+    }
+
+    #[test]
+    fn saved_sheets_stop_at_the_limit_and_refuse_nonsense() {
+        let mut d = ImposeDraft { preset: PRESETS.len(), ..Default::default() };
+        for i in 0..MAX_SAVED_SHEETS + 5 {
+            d.custom = ((100.0 + i as f64) * MM, 400.0 * MM);
+            assert!(d.save_custom_sheet());
+        }
+        assert_eq!(d.saved_sheets.len(), MAX_SAVED_SHEETS);
+        // The oldest went.
+        assert!((d.saved_sheets[0].0 - 105.0 * MM).abs() < 1e-6);
+        for bad in [(0.0, 300.0), (f64::NAN, 300.0), (300.0, f64::INFINITY), (-5.0, 300.0), (1.0e9, 300.0)] {
+            d.custom = bad;
+            assert!(!d.can_save_sheet() && !d.save_custom_sheet(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn saved_sheets_survive_settings_and_garbage_is_dropped() {
+        let sheets = vec![(330.0 * MM, 500.0 * MM), (400.0 * MM, 600.0 * MM)];
+        assert_eq!(sheets_from_settings(&sheets_to_settings(&sheets)).len(), 2);
+        let back = sheets_from_settings(&sheets_to_settings(&sheets));
+        assert!(back.iter().zip(&sheets).all(|(a, b)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6));
+        let v = serde_json::json!([5, "x", [1], [null, 2], [-1, 300], [0, 0], [1.0e12, 300], [500, 330], [330, 500], [210, 297]]);
+        let got = sheets_from_settings(&v);
+        // 500 × 330 and 330 × 500 are one size; the rest that is sound is the A4.
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got.iter().all(|s| s.0 <= s.1));
+        assert!(sheets_from_settings(&serde_json::json!("nope")).is_empty());
+        assert!(sheets_from_settings(&serde_json::Value::Null).is_empty());
+    }
+
+    #[test]
+    fn pages_bigger_than_the_sheet_can_be_shrunk_to_just_fit() {
+        // The 40.6 cm square page with bleed on the 32 × 48 cm sheet: too big as it is.
+        let sq = [(1150.87, 1150.87)];
+        let mut d = ImposeDraft::default();
+        assert!(d.summary(ImposeKind::StepRepeat, &sq).is_err() && d.too_big(ImposeKind::StepRepeat, &sq));
+        let pct = d.fit_scale_pct(ImposeKind::StepRepeat, &sq).expect("a scale fits");
+        assert!(pct > 50.0 && pct < 100.0, "{pct}");
+        d.scale_pct = pct;
+        assert!(d.summary(ImposeKind::StepRepeat, &sq).is_ok(), "fits at {pct} %");
+        // The largest such tenth: one tenth more does not fit.
+        d.scale_pct = pct + 0.1;
+        assert!(d.summary(ImposeKind::StepRepeat, &sq).is_err(), "{} % is already too big", pct + 0.1);
+        // Fitting pages ask nothing; a sheet with no room left offers no scale; a booklet has its own scaling.
+        d.scale_pct = 100.0;
+        assert_eq!(d.fit_scale_pct(ImposeKind::StepRepeat, &[(100.0, 100.0)]), None);
+        let no_room = ImposeDraft { edge: 200.0 * MM, ..Default::default() };
+        assert!(no_room.too_big(ImposeKind::StepRepeat, &sq));
+        assert_eq!(no_room.fit_scale_pct(ImposeKind::StepRepeat, &sq), None);
+        assert!(!d.too_big(ImposeKind::Booklet, &sq));
+        // Pages of different shapes: the biggest decides.
+        let mixed = [(100.0, 100.0), (1150.87, 1150.87), (300.0, 1400.0)];
+        let p2 = d.fit_scale_pct(ImposeKind::NUp, &mixed).expect("fits");
+        d.scale_pct = p2;
+        assert!(d.summary(ImposeKind::NUp, &mixed).is_ok());
     }
 }
