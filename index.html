@@ -6,8 +6,8 @@
     <title>PdfCraft</title>
     
 <script type="module">
-import init, * as bindings from './pdfcraft-web-bbd45e92467771.js';
-const wasm = await init({ module_or_path: './pdfcraft-web-bbd45e92467771_bg.wasm' });
+import init, * as bindings from './pdfcraft-web-3492e80c514c67a9.js';
+const wasm = await init({ module_or_path: './pdfcraft-web-3492e80c514c67a9_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -21,7 +21,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       canvas { width: 100%; height: 100%; display: block; outline: none; }
       @media (prefers-color-scheme: dark) { html, body { background: #19191c; } }
     </style>
-  <link rel="modulepreload" href="./pdfcraft-web-bbd45e92467771.js" crossorigin="anonymous" integrity="sha384-J8z1yVYXtFumVJd8Pp7Z+jNfVQzJjWi8R5Zy5klioFLjzg/rTqGUiRkdZhiyTCrk"><link rel="modulepreload" href="./snippets/eframe-d31a8450ea12dfc1/inline0.js" crossorigin="anonymous" integrity="sha384-uPZQ72BwgZ4v7Km6+UIFbkDDlt7ShGEsAVEHVN/+wZSGFhItJZB83iKMFQXauTSs"><link rel="preload" href="./pdfcraft-web-bbd45e92467771_bg.wasm" crossorigin="anonymous" integrity="sha384-89eLJJAMvqVUZK2Ert2Zaw1L2g6/ZwMQp8pPXxok35b21GHyfuoFfl37r6mRO+tA" as="fetch" type="application/wasm"></head>
+  <link rel="modulepreload" href="./pdfcraft-web-3492e80c514c67a9.js" crossorigin="anonymous" integrity="sha384-qO5UfR7hg+ENzulvO5nhYyVZnw24XGxkoBi/SLyUQZDj/CFdxB6J7ysMpHA9Z/kY"><link rel="modulepreload" href="./snippets/eframe-d31a8450ea12dfc1/inline0.js" crossorigin="anonymous" integrity="sha384-uPZQ72BwgZ4v7Km6+UIFbkDDlt7ShGEsAVEHVN/+wZSGFhItJZB83iKMFQXauTSs"><link rel="preload" href="./pdfcraft-web-3492e80c514c67a9_bg.wasm" crossorigin="anonymous" integrity="sha384-+mSb+2LsR2rAoB8ybQmGnYXtBSMEsxS/kOCdVd/i75gK2KsBb+5CLJ0wSfcmXI1E" as="fetch" type="application/wasm"></head>
   <body>
     <canvas id="pdfcraft"></canvas>
   </body>
