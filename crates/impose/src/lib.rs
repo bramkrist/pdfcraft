@@ -33,6 +33,7 @@ mod cut;
 #[cfg(test)]
 mod cut_tests;
 mod edges;
+mod gang;
 mod manual;
 mod pages;
 
@@ -43,8 +44,12 @@ pub use cut::{
     trace_resolution,
 };
 pub use edges::{Defect, EdgeParams, EdgeRaster, find_edge_defects};
+pub use gang::{Gang, MAX_GANG_PIECES, gang};
 pub use manual::{Manual, ManualPage, manual};
-pub use pages::{Arrange, MAX_TILES_PER_PAGE, PageSet, Shift, Shuffle, Tile, Trim, TrimShift, reverse, shuffle, shuffle_order, tile, trim_and_shift};
+pub use pages::{
+    Arrange, MAX_ALIGN_DEGREES, MAX_TILES_PER_PAGE, PageSet, ResizeFit, Shift, Shuffle, Tile, Trim, TrimShift, align, flip, resize, reverse, shuffle,
+    shuffle_order, tile, trim_and_shift,
+};
 /// Contour tracing, for the settings of [`CutSpec`] (`Holes`, `Background`) and the tracer itself.
 pub use pdfcraft_cutline as cutline;
 pub use pdfcraft_cutter as cutter;

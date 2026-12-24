@@ -4514,7 +4514,9 @@ dependencies = [
 name = "pdfcraft-impose-web"
 version = "0.18.1"
 dependencies = [
+ "pdfcraft-content",
  "pdfcraft-cos",
+ "pdfcraft-edit",
  "pdfcraft-impose",
  "pdfcraft-organize",
  "pdfcraft-prepress",

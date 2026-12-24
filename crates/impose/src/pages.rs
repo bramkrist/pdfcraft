@@ -299,3 +299,93 @@ pub fn tile(sizes: &[(f64, f64)], spec: &Tile) -> Result<Vec<Sheet>, ImposeError
     }
     Ok(out)
 }
+
+/// How [`resize`] maps a page onto the new size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ResizeFit {
+    /// The whole page, its shape kept, centred: white margins where the shapes differ.
+    #[default]
+    Fit,
+    /// The new size covered, shape kept, centred: what overhangs is cut.
+    Fill,
+    /// Width and height scaled on their own (the shape may change).
+    Stretch,
+}
+
+/// Every page made `size` (points), its content scaled to it.
+pub fn resize(sizes: &[(f64, f64)], size: (f64, f64), fit: ResizeFit) -> Result<Vec<Sheet>, ImposeError> {
+    check_sizes(sizes)?;
+    let (tw, th) = size;
+    positive(tw, "page width")?;
+    positive(th, "page height")?;
+    let mut out = Vec::with_capacity(sizes.len());
+    for (page, &(w, h)) in sizes.iter().enumerate() {
+        let (rx, ry) = (tw / w, th / h);
+        let (sx, sy) = match fit {
+            ResizeFit::Fit => (rx.min(ry), rx.min(ry)),
+            ResizeFit::Fill => (rx.max(ry), rx.max(ry)),
+            ResizeFit::Stretch => (rx, ry),
+        };
+        let (ox, oy) = ((tw - w * sx) / 2.0, (th - h * sy) / 2.0);
+        // The part of the page that lands on the new one, in the page's own space.
+        let clip = [(-ox / sx).max(0.0), (-oy / sy).max(0.0), ((tw - ox) / sx).min(w), ((th - oy) / sy).min(h)];
+        out.push(Sheet { size: (tw, th), placed: vec![Placement { page, matrix: Matrix([sx, 0.0, 0.0, sy, ox, oy]), clip }], ..Sheet::default() });
+    }
+    Ok(out)
+}
+
+/// The chosen pages mirrored left to right, top to bottom, or both.
+pub fn flip(sizes: &[(f64, f64)], pages: &PageSet, horizontal: bool, vertical: bool) -> Result<Vec<Sheet>, ImposeError> {
+    check_sizes(sizes)?;
+    if !horizontal && !vertical {
+        return Err(ImposeError::Invalid("flip", "horizontal, vertical or both"));
+    }
+    Ok(sizes
+        .iter()
+        .enumerate()
+        .map(|(page, &(w, h))| {
+            let mut sheet = whole(page, (w, h));
+            if pages.contains(page)
+                && let Some(p) = sheet.placed.first_mut()
+            {
+                let (a, e) = if horizontal { (-1.0, w) } else { (1.0, 0.0) };
+                let (d, f) = if vertical { (-1.0, h) } else { (1.0, 0.0) };
+                p.matrix = Matrix([a, 0.0, 0.0, d, e, f]);
+            }
+            sheet
+        })
+        .collect())
+}
+
+/// The most [`align`] turns a page, in degrees: it corrects a printer, it does not rotate work.
+pub const MAX_ALIGN_DEGREES: f64 = 5.0;
+
+/// Print alignment: the chosen pages (usually the even ones, the backs) moved by `shift` points
+/// and turned `degrees` anticlockwise about the page's centre, to cancel a printer's constant
+/// offset. The page keeps its size.
+pub fn align(sizes: &[(f64, f64)], pages: &PageSet, shift: (f64, f64), degrees: f64) -> Result<Vec<Sheet>, ImposeError> {
+    check_sizes(sizes)?;
+    if !(shift.0.is_finite() && shift.1.is_finite()) {
+        return Err(ImposeError::Invalid("shift", "finite"));
+    }
+    if !(degrees.is_finite() && degrees.abs() <= MAX_ALIGN_DEGREES) {
+        return Err(ImposeError::Invalid("angle", "between -5 and 5 degrees"));
+    }
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    Ok(sizes
+        .iter()
+        .enumerate()
+        .map(|(page, &(w, h))| {
+            let mut sheet = whole(page, (w, h));
+            if pages.contains(page)
+                && let Some(p) = sheet.placed.first_mut()
+            {
+                let (cx, cy) = (w / 2.0, h / 2.0);
+                let e = cx - cos * cx + sin * cy + shift.0;
+                let f = cy - sin * cx - cos * cy + shift.1;
+                p.matrix = Matrix([cos, sin, -sin, cos, e, f]);
+            }
+            sheet
+        })
+        .collect())
+}

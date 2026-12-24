@@ -10,12 +10,14 @@
 
 #![forbid(unsafe_code)]
 
+pub mod stamp;
+
 use std::sync::Arc;
 
 use pdfcraft_cos::Document;
 use pdfcraft_impose::{
-    AddBleed, Align, Arrange, Binding, BleedMethod, Booklet, Duplex, Fill, LastSignature, Manual, ManualPage, Margins, MarkStyle, Marks, PageSet,
-    PageTool, Shift, Shuffle, StepRepeat, Tile, Trim, TrimShift,
+    AddBleed, Align, Arrange, Binding, BleedMethod, Booklet, Duplex, Fill, Gang, LastSignature, Manual, ManualPage, Margins, MarkStyle, Marks,
+    PageSet, PageTool, ResizeFit, Shift, Shuffle, StepRepeat, Tile, Trim, TrimShift,
 };
 use pdfcraft_print::{Content, Sheet};
 use serde::{Deserialize, Serialize};
@@ -36,7 +38,8 @@ fn mm(pt: f64) -> f64 {
 #[serde(deny_unknown_fields, default)]
 pub struct Job {
     /// `repeat` (step & repeat), `sequential` (n-up), `cut-stack` (unique collate), `booklet`,
-    /// `bleed`, `manual`, or a page tool: `shuffle`, `reverse`, `trim-shift`, `tile`.
+    /// `bleed`, `manual`, `gang`, or a page tool: `shuffle`, `reverse`, `trim-shift`, `tile`,
+    /// `resize`, `flip`, `align`.
     pub mode: String,
     /// Press sheet width and height (portrait or landscape as given).
     pub sheet_mm: Option<[f64; 2]>,
@@ -83,7 +86,9 @@ pub struct Job {
     pub method: Option<String>,
     /// Manual: the pages on each sheet side, placed by hand.
     pub manual: Option<Vec<Vec<ManualCellMm>>>,
-    /// The page tools' settings (`shuffle`, `trim-shift`, `tile`).
+    /// Gang sheet: copies wanted of each page, in page order.
+    pub quantities: Option<Vec<usize>>,
+    /// The page tools' settings.
     pub page_tool: Option<PageToolMm>,
     /// What prints besides page content: `document` (default), `document-and-markups`,
     /// `document-and-stamps`, `form-fields-only`.
@@ -113,6 +118,59 @@ pub struct PageToolMm {
     pub rows: Option<usize>,
     pub overlap_mm: Option<f64>,
     pub only_wide: bool,
+    /// Resize: the new page size.
+    pub size_mm: Option<[f64; 2]>,
+    /// Resize: `fit` (default), `fill` or `stretch`.
+    pub fit: Option<String>,
+    /// Flip: mirrored left to right, top to bottom.
+    pub horizontal: bool,
+    pub vertical: bool,
+    /// Print alignment: anticlockwise, at most 5 degrees (`shift_mm` and `pages` apply too).
+    pub degrees: Option<f64>,
+}
+
+fn page_set(name: Option<&str>) -> Result<PageSet, String> {
+    Ok(match name.unwrap_or("all") {
+        "all" => PageSet::All,
+        "odd" => PageSet::Odd,
+        "even" => PageSet::Even,
+        p => return Err(bad(format!("unknown pages {p:?}"))),
+    })
+}
+
+/// Resize, flip and print alignment.
+fn page_change(sizes: &[(f64, f64)], job: &Job) -> Result<Vec<Sheet>, String> {
+    let d = PageToolMm::default();
+    let t = job.page_tool.as_ref().unwrap_or(&d);
+    let r = match job.mode.as_str() {
+        "resize" => {
+            let [w, h] = t.size_mm.ok_or_else(|| bad("resize needs size_mm"))?;
+            let fit = match t.fit.as_deref().unwrap_or("fit") {
+                "fit" => ResizeFit::Fit,
+                "fill" => ResizeFit::Fill,
+                "stretch" => ResizeFit::Stretch,
+                f => return Err(bad(format!("unknown fit {f:?}"))),
+            };
+            pdfcraft_impose::resize(sizes, (pt(w), pt(h)), fit)
+        }
+        "flip" => pdfcraft_impose::flip(sizes, &page_set(t.pages.as_deref())?, t.horizontal, t.vertical),
+        "align" => {
+            let [x, y] = t.shift_mm.unwrap_or([0.0, 0.0]);
+            pdfcraft_impose::align(sizes, &page_set(t.pages.as_deref())?, (pt(x), pt(y)), t.degrees.unwrap_or(0.0))
+        }
+        m => return Err(bad(format!("{m:?} is not a page tool"))),
+    };
+    r.map_err(|e| e.to_string())
+}
+
+fn gang(job: &Job) -> Result<Gang, String> {
+    Ok(Gang {
+        // The grid and scale settings do not apply; step_repeat reads sheet, margins, gutter,
+        // bleed and marks.
+        layout: step_repeat(job, Fill::Sequential)?,
+        quantities: job.quantities.clone().ok_or_else(|| bad("a gang sheet needs quantities"))?,
+        rotate: job.rotate.unwrap_or(false),
+    })
 }
 
 /// The page tool a `shuffle`, `reverse`, `trim-shift` or `tile` job runs.
@@ -409,6 +467,8 @@ fn sheets_as_given(sizes: &[(f64, f64)], job: &Job) -> Result<Vec<Sheet>, String
             PageTool::TrimShift(t) => pdfcraft_impose::trim_and_shift(sizes, &t),
             PageTool::Tile(t) => pdfcraft_impose::tile(sizes, &t),
         },
+        "resize" | "flip" | "align" => return page_change(sizes, job),
+        "gang" => pdfcraft_impose::gang(sizes, &gang(job)?),
         m => return Err(bad(format!("unknown mode {m:?}"))),
     };
     r.map_err(|e| e.to_string())
@@ -951,6 +1011,12 @@ mod wasm {
         to_json(&made.files)
     }
 
+    /// `stamp(pdfBytes, stampJson)`: numbered copies, page numbers or a proof.
+    #[wasm_bindgen(js_name = stamp)]
+    pub fn stamp_pages(pdf: Vec<u8>, stamp_json: &str) -> Result<Vec<u8>, JsError> {
+        super::stamp::stamp(pdf, &parse("stamp", stamp_json)?).map_err(js)
+    }
+
     /// `preflight(pdfBytes)`: `{ overall, checks: [{id, title, status, message}], report }` as JSON.
     #[wasm_bindgen]
     pub fn preflight(pdf: Vec<u8>) -> Result<String, JsError> {
@@ -1020,5 +1086,7 @@ mod wasm {
     }
 }
 
+#[cfg(test)]
+mod stamp_tests;
 #[cfg(test)]
 mod tests;

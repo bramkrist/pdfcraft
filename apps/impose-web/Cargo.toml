@@ -13,7 +13,9 @@ workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+pdfcraft-content = { workspace = true }
 pdfcraft-cos = { workspace = true }
+pdfcraft-edit = { workspace = true }
 pdfcraft-impose = { workspace = true }
 pdfcraft-organize = { workspace = true }
 pdfcraft-prepress = { workspace = true }
