@@ -12,22 +12,30 @@ fn tests_pdf() -> Vec<u8> {
     body.as_bytes().to_vec()
 }
 
-/// (page, text) of every number printed, read back from the pages' own content.
+/// (page, text) of every line printed, read back through the font's own /ToUnicode.
 fn texts(pdf: Vec<u8>) -> Vec<(usize, String)> {
+    use pdfcraft_cos::Object;
     let doc = open(pdf).unwrap();
+    let decoded = |o: &Object| match &*doc.resolve(o) {
+        Object::Stream(s) => String::from_utf8_lossy(&s.decoded().unwrap()).into_owned(),
+        _ => String::new(),
+    };
+    let dict_of = |o: &Object| doc.resolve(o).as_dict().cloned().unwrap();
     let mut out = Vec::new();
     for (i, page) in pdfcraft_organize::pages(&doc).unwrap().iter().enumerate() {
         let dict = doc.get(page.obj).as_dict().cloned().unwrap();
-        let Some(pdfcraft_cos::Object::Array(contents)) = dict.get(b"Contents") else { continue };
+        let Some(Object::Array(contents)) = dict.get(b"Contents") else { continue };
+        let fonts = dict_of(dict_of(dict.get(b"Resources").unwrap()).get(b"Font").unwrap());
+        let cmap = decoded(dict_of(fonts.get(b"FStamp").unwrap()).get(b"ToUnicode").unwrap());
+        let chars: std::collections::HashMap<&str, char> = cmap
+            .lines()
+            .filter_map(|l| l.strip_prefix('<')?.strip_suffix('>')?.split_once("> <"))
+            .filter_map(|(code, uni)| Some((code, char::from_u32(u32::from_str_radix(uni, 16).ok()?)?)))
+            .collect();
         for c in contents {
-            let data = match &*doc.resolve(c) {
-                pdfcraft_cos::Object::Stream(s) => s.decoded().unwrap(),
-                _ => continue,
-            };
-            let data = String::from_utf8_lossy(&data).into_owned();
-            for part in data.split("0 0 0 1 k BT").skip(1) {
+            for part in decoded(c).split("/FStamp ").skip(1) {
                 let hex = part.split('<').nth(1).unwrap().split('>').next().unwrap();
-                let text = (0..hex.len()).step_by(2).map(|k| u8::from_str_radix(&hex[k..k + 2], 16).unwrap() as char).collect();
+                let text = (0..hex.len()).step_by(4).map(|k| chars[&hex[k..k + 4]]).collect();
                 out.push((i, text));
             }
         }
@@ -101,4 +109,16 @@ fn the_new_modes_make_the_pages_they_say() {
     assert!(impose(blank(2), &job(r#"{"mode":"align","page_tool":{"degrees":45}}"#)).is_err());
     let out = impose(blank(2), &job(r#"{"mode":"gang","sheet_mm":[320,480],"margin_mm":5,"quantities":[10,6]}"#)).unwrap();
     assert_eq!(page_sizes(out).unwrap().len(), 1);
+}
+
+/// The preflight must not turn a stamped file red: what it prints carries its own font.
+#[test]
+fn stamped_files_pass_the_preflight() {
+    let numbers = Stamp::PageNumbers { with_total: false, start: 1, position: 4, size_pt: 8.0, margin_mm: 5.0 };
+    let proof = Stamp::Proof { word: "PROOF".into(), note: "file.pdf".into() };
+    for what in [numbering(2, false), numbers, proof] {
+        let out = stamp(blank(1), &what).unwrap();
+        let report = serde_json::to_string(&preflight(out).unwrap()).unwrap();
+        assert!(!report.contains("\"fail\""), "{what:?}: {report}");
+    }
 }

@@ -15,11 +15,12 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 pdfcraft-content = { workspace = true }
 pdfcraft-cos = { workspace = true }
-pdfcraft-edit = { workspace = true }
+pdfcraft-fonts = { workspace = true }
 pdfcraft-impose = { workspace = true }
 pdfcraft-organize = { workspace = true }
 pdfcraft-prepress = { workspace = true }
 pdfcraft-print = { workspace = true }
+skrifa = "0.44"
 serde = { workspace = true }
 serde_json = { workspace = true }
 wasm-bindgen = "0.2"
