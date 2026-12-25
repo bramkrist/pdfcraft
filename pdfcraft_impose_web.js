@@ -355,6 +355,26 @@ export function preflight(pdf) {
 }
 
 /**
+ * `stamp(pdfBytes, stampJson)`: numbered copies, page numbers or a proof.
+ * @param {Uint8Array} pdf
+ * @param {string} stamp_json
+ * @returns {Uint8Array}
+ */
+export function stamp(pdf, stamp_json) {
+    const ptr0 = passArray8ToWasm0(pdf, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passStringToWasm0(stamp_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.stamp(ptr0, len0, ptr1, len1);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v3;
+}
+
+/**
  * `traceCut(rgba, width, height, needJson, cutJson)`: the cut lines of one drawing (straight
  * RGBA from a canvas), as JSON to collect for `imposeCut`.
  * @param {Uint8Array} rgba

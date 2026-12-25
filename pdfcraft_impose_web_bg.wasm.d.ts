@@ -16,6 +16,7 @@ export const manageInks: (a: number, b: number, c: number, d: number) => [number
 export const outlineText: (a: number, b: number) => [number, number, number];
 export const pageSizes: (a: number, b: number) => [number, number, number, number];
 export const preflight: (a: number, b: number) => [number, number, number, number];
+export const stamp: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const traceCut: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
 export const version: () => [number, number];
 export const __wbindgen_exn_store: (a: number) => void;

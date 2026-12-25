@@ -23,6 +23,8 @@ const MODES = [
   ['booklet', 'Booklet'],
   ['bleed', 'Bleed'],
   ['manual', 'Manual'],
+  ['gang', 'Gang sheet'],
+  ['stamp', 'Nomor & proof'],
   ['pagetool', 'Alat halaman'],
 ];
 // The page tools share one mode button; the job's mode is the tool itself.
@@ -31,10 +33,14 @@ const PAGE_TOOLS = [
   ['reverse', 'Balik urutan'],
   ['trim-shift', 'Potong & geser'],
   ['tile', 'Pecah jadi tile'],
+  ['resize', 'Ubah ukuran / fit ke format'],
+  ['flip', 'Cermin (flip)'],
+  ['align', 'Koreksi cetak belakang'],
 ];
 const MODE_TAG = {
   repeat: 'STEPREPEAT', sequential: 'NUP', 'cut-stack': 'UNIQUECOLLATE', booklet: 'BOOKLET', bleed: 'BLEED', manual: 'MANUAL',
   shuffle: 'SHUFFLE', reverse: 'REVERSE', 'trim-shift': 'TRIMSHIFT', tile: 'TILES',
+  resize: 'RESIZE', flip: 'FLIP', align: 'ALIGN', gang: 'GANG', stamp: 'STAMP',
 };
 /** Whether the current mode makes pages (one per output page) rather than press sheets. */
 const pageMode = () => state.mode === 'bleed' || state.mode === 'pagetool';
@@ -290,6 +296,46 @@ function renderOptions() {
     </div>
     <p class="hint">Tarik halaman di layout garis. <kbd>←↑→↓</kbd> geser 0,5 mm (<kbd>Shift</kbd> 5 mm) · <kbd>R</kbd> putar · <kbd>D</kbd> duplikat · <kbd>Del</kbd> hapus.</p>
     ${markFields()}`;
+  } else if (state.mode === 'gang') {
+    body = `<h2>Gang sheet</h2><div class="field">${sheetFields()}
+      <div class="full"><label class="l" for="o-qty">Jumlah tiap halaman (urut halaman)</label><input type="text" id="o-qty" data-k="qty" value="10" placeholder="100, 50, 20"></div>
+      <p class="hint full">Satu angka = sama untuk semua halaman. Contoh "100, 50, 20" untuk 3 halaman. Ukuran tiap halaman boleh beda. Hanya 1 sisi.</p>
+      ${num('gx', 'Jarak kolom (mm)', 0, 'min="0"')}
+      ${num('gy', 'Jarak baris (mm)', 0, 'min="0"')}
+      ${num('bleed', 'Bleed di file (mm)', 0, 'min="0"')}
+      ${chk('rotate', 'Boleh putar 90° supaya lebih rapat', true)}
+    </div>${markFields()}`;
+  } else if (state.mode === 'stamp') {
+    const d = activeDoc();
+    const [w, h] = (d && d.sizes[0]) || [90, 55];
+    const note = `${d ? d.name.split(' › ')[0] : 'file'} · ${fmt(w, 0)}×${fmt(h, 0)} mm · ${new Date().toLocaleDateString('id-ID')}`;
+    const group = (k, html) => `<div class="full stgroup" data-st="${k}"><div class="field">${html}</div></div>`;
+    body = `<h2>Nomor &amp; proof</h2><div class="field">
+      ${sel('stype', 'Yang dicetak', [['numbering', 'Numbering nota / tiket'], ['page-numbers', 'Nomor halaman'], ['proof', 'Proof untuk customer']], 'numbering', 'full')}
+      ${group('numbering', `
+        ${num('ncount', 'Jumlah lembar', 100, 'min="1" max="2000" step="1"')}
+        ${num('nstart', 'Mulai dari', 1, 'min="0" step="1"')}
+        ${num('ndigits', 'Digit (diisi nol)', 4, 'min="0" max="20" step="1"')}
+        ${num('nsize', 'Ukuran (pt)', 10, 'min="2" max="200"')}
+        <div><label class="l" for="o-nprefix">Awalan</label><input type="text" id="o-nprefix" data-k="nprefix" value="No. "></div>
+        <div><label class="l" for="o-nsuffix">Akhiran</label><input type="text" id="o-nsuffix" data-k="nsuffix" value=""></div>
+        ${num('nx', 'Dari kiri (mm)', Math.max(0, Math.round(w - 30)), 'min="0"')}
+        ${num('ny', 'Dari atas (mm)', 5, 'min="0"')}
+        ${num('nx2', 'Sobekan: dari kiri (mm)', '', 'min="0" placeholder="tidak ada"')}
+        ${num('ny2', 'Sobekan: dari atas (mm)', '', 'min="0" placeholder="tidak ada"')}
+        ${chk('nbold', 'Tebal', false)}
+        ${chk('ntwo', 'Halaman 2 = belakang tiap lembar', false)}
+        <p class="hint full">Yang digandakan halaman 1 (dan 2 sebagai belakang). Tinta K saja. Sesudahnya pakai Unique Collate supaya tumpukan potong tetap urut.</p>`)}
+      ${group('page-numbers', `
+        ${sel('pnpos', 'Posisi', [['4', 'Bawah tengah'], ['3', 'Bawah kiri'], ['5', 'Bawah kanan'], ['1', 'Atas tengah'], ['0', 'Atas kiri'], ['2', 'Atas kanan']], '4', 'full')}
+        ${num('pnstart', 'Mulai dari', 1, 'min="0" step="1"')}
+        ${num('pnsize', 'Ukuran (pt)', 9, 'min="2" max="200"')}
+        ${num('pnmargin', 'Jarak dari tepi (mm)', 7, 'min="0"')}
+        ${chk('pntotal', 'Tulis juga jumlah total (3 of 20)', false)}`)}
+      ${group('proof', `
+        <div class="full"><label class="l" for="o-pword">Watermark</label><input type="text" id="o-pword" data-k="pword" value="PROOF"></div>
+        <div class="full"><label class="l" for="o-pnote">Keterangan di bawah</label><input type="text" id="o-pnote" data-k="pnote" value="${esc(note)}"></div>`)}
+    </div>`;
   } else if (state.mode === 'pagetool') {
     const pt = (tool, html) => `<div class="full ptgroup" data-pt="${tool}">${html}</div>`;
     body = `<h2>Alat halaman</h2><div class="field">
@@ -316,6 +362,22 @@ function renderOptions() {
         ${num('toverlap', 'Tumpang tindih (mm)', 0, 'min="0"')}
         ${chk('twide', 'Hanya pecah halaman lebar (spread di antara halaman tunggal)', false)}
       </div><p class="hint">Urutan tile dari kiri atas, baris demi baris; tiap tile jadi satu halaman.</p>`)}
+      ${pt('resize', `<div class="field">
+        ${num('rzw', 'Lebar baru (mm)', 210, 'min="1"')}
+        ${num('rzh', 'Tinggi baru (mm)', 297, 'min="1"')}
+        ${sel('rzfit', 'Isi halaman', [['fit', 'Muat utuh (bisa ada tepi putih)'], ['fill', 'Penuhi (tepi bisa terpotong)'], ['stretch', 'Tarik (proporsi berubah)']], 'fit', 'full')}
+      </div>`)}
+      ${pt('flip', `<div class="field">
+        ${sel('flpages', 'Halaman', [['all', 'Semua'], ['odd', 'Ganjil saja'], ['even', 'Genap saja']], 'all', 'full')}
+        ${chk('flh', 'Cermin kiri ↔ kanan', true)}
+        ${chk('flv', 'Cermin atas ↔ bawah', false)}
+      </div>`)}
+      ${pt('align', `<div class="field">
+        ${sel('alpages', 'Halaman', [['even', 'Genap saja (belakang)'], ['odd', 'Ganjil saja'], ['all', 'Semua']], 'even', 'full')}
+        ${num('alx', 'Geser ke kanan (mm)', 0, 'step="0.1"')}
+        ${num('aly', 'Geser ke atas (mm)', 0, 'step="0.1"')}
+        ${num('aldeg', 'Putar (derajat, + = lawan jarum jam)', 0, 'step="0.05" min="-5" max="5"')}
+      </div><p class="hint">Untuk mesin yang cetak belakangnya meleset atau miring.</p>`)}
     </div><p class="hint">Hasilnya dokumen baru (tab baru); file ini tidak berubah. Link & bookmark tidak ikut.</p>`;
   } else if (state.mode === 'bleed') {
     body = `<h2>Bleed</h2><div class="field">
@@ -326,6 +388,7 @@ function renderOptions() {
   $('opts').innerHTML = body;
   if (state.mode === 'manual') manualFieldsFromDoc();
   if (state.mode === 'pagetool') syncPageTool();
+  if (state.mode === 'stamp') syncStamp();
   const fb = fileBleed(activeDoc());
   const bleedInput = document.querySelector('[data-k="bleed"]');
   if (fb !== null && bleedInput) bleedInput.value = fb;
@@ -340,6 +403,7 @@ function renderOptions() {
     }
     if (state.mode === 'manual' && !['mpage', 'snap'].includes(el.dataset.k)) manualSheetFromFields();
     if (state.mode === 'pagetool') syncPageTool();
+    if (state.mode === 'stamp') syncStamp();
     recompute();
   }));
   recompute();
@@ -432,12 +496,64 @@ function syncPageTool() {
   document.querySelectorAll('[data-sh]').forEach((g) => { g.hidden = sh === 'none' || (g.dataset.sh === 'last' && sh !== 'variable'); });
 }
 
+function syncStamp() {
+  const kind = val('stype');
+  document.querySelectorAll('.stgroup').forEach((g) => { g.hidden = g.dataset.st !== kind; });
+}
+
+/** What the stamp panel asks to print. `copies` limits the numbering, for the preview. */
+function stampJob(copies = Infinity) {
+  const kind = val('stype') || 'numbering';
+  if (kind === 'page-numbers') {
+    return { kind, with_total: !!val('pntotal'), start: numOr('pnstart', 1), position: Number(val('pnpos')), size_pt: numOr('pnsize', 9), margin_mm: numOr('pnmargin', 7) };
+  }
+  if (kind === 'proof') return { kind, word: val('pword') || 'PROOF', note: val('pnote') || '' };
+  const places = [[numOr('nx', 5), numOr('ny', 5)]];
+  if (val('nx2') !== '' && val('ny2') !== '') places.push([numOr('nx2', 0), numOr('ny2', 0)]);
+  return {
+    kind,
+    count: Math.min(numOr('ncount', 100), copies),
+    start: numOr('nstart', 1),
+    digits: numOr('ndigits', 0),
+    prefix: val('nprefix') || '',
+    suffix: val('nsuffix') || '',
+    places,
+    size_pt: numOr('nsize', 10),
+    bold: !!val('nbold'),
+    two_sided: !!val('ntwo'),
+  };
+}
+
+/** Stamping lays nothing out: its "sheets" are the pages it will make. */
+function stampLayout(d) {
+  const j = stampJob();
+  const pages = d.sizes.map((size, i) => [size, i]);
+  const count = j.kind === 'numbering' ? j.count * (j.two_sided ? 2 : 1) : pages.length;
+  if (!(count >= 1 && count <= 4000)) return null;
+  const sheets = Array.from({ length: count }, (_, i) => {
+    const [size, page] = pages[j.kind === 'numbering' ? (j.two_sided ? i % 2 : 0) : i] || pages[0];
+    return { size_mm: size, cells: [{ page, rect_mm: [0, 0, size[0], size[1]], turn: 0, mirrored: false }], marks_mm: [] };
+  });
+  return { sheets, sheet_count: count, up_per_sheet: 1 };
+}
+
+/** Gang quantities as typed: one number serves every page. */
+function quantities() {
+  const d = activeDoc();
+  const n = String(val('qty') ?? '').split(/[,;\s]+/).filter(Boolean).map(Number);
+  if (!n.every((v) => Number.isInteger(v) && v >= 0)) return [];
+  return n.length === 1 && d ? d.sizes.map(() => n[0]) : n;
+}
+
 /** The job of the chosen page tool. */
 function pageToolJob() {
   const mode = val('ptool') || 'shuffle';
   const j = { mode };
   if (mode === 'shuffle') j.page_tool = { arrange: val('arrange'), reverse_evens: !!val('revevens'), turn_evens: !!val('turnevens') };
   if (mode === 'tile') j.page_tool = { cols: numOr('tcols', 2), rows: numOr('trows', 1), overlap_mm: numOr('toverlap', 0), only_wide: !!val('twide') };
+  if (mode === 'resize') j.page_tool = { size_mm: [numOr('rzw', 210), numOr('rzh', 297)], fit: val('rzfit') };
+  if (mode === 'flip') j.page_tool = { pages: val('flpages'), horizontal: !!val('flh'), vertical: !!val('flv') };
+  if (mode === 'align') j.page_tool = { pages: val('alpages'), shift_mm: [numOr('alx', 0), numOr('aly', 0)], degrees: numOr('aldeg', 0) };
   if (mode === 'trim-shift') {
     const t = { pages: val('tspages') };
     const ts = val('tsmode');
@@ -456,6 +572,7 @@ function pageToolJob() {
 function job() {
   syncBig();
   if (state.mode === 'pagetool') return pageToolJob();
+  if (state.mode === 'stamp') return { mode: 'stamp', stamp: stampJob() };
   const j = { mode: state.mode };
   if (state.mode === 'bleed') {
     j.add_bleed_mm = numOr('add', 3);
@@ -489,6 +606,16 @@ function job() {
   }
   j.sheet_mm = sheet;
   if (val('orient') === 'best') j.sheet_orientation = 'best';
+  if (state.mode === 'gang') {
+    j.margin_mm = numOr('margin', 5);
+    j.gutter_mm = [numOr('gx', 0), numOr('gy', 0)];
+    j.bleed_mm = numOr('bleed', 0);
+    j.rotate = !!val('rotate');
+    j.quantities = quantities();
+    const marks = marksJob();
+    if (marks) j.marks = marks;
+    return j;
+  }
   if (state.mode === 'repeat' && val('rotate')) j.rotate = true;
   if (state.mode === 'repeat') {
     const cw = numOr('cellw', 0), ch = numOr('cellh', 0);
@@ -930,7 +1057,7 @@ function recompute() {
   const d = activeDoc();
   if (state.engine && d) {
     try {
-      state.layout = JSON.parse(state.engine.layout(JSON.stringify(d.sizes), JSON.stringify(job())));
+      state.layout = state.mode === 'stamp' ? stampLayout(d) : JSON.parse(state.engine.layout(JSON.stringify(d.sizes), JSON.stringify(job())));
     } catch (e) {
       say(String(e.message || e), true);
     }
@@ -974,6 +1101,9 @@ function draw() {
   $('ackwrap').hidden = !blocked;
   $('apply').disabled = !L || state.busy || (blocked && !$('ack').checked);
   // In a layout view the buttons save the imposed result; elsewhere the tab itself.
+  // A stamp has no outline to draw: its layout view is always the picture.
+  if (state.mode === 'stamp' && state.view === 'layout') state.view = 'picture';
+  $('views').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === state.view)));
   const layoutView = state.view === 'layout' || state.view === 'picture';
   $('download').textContent = layoutView ? 'Download hasil impose' : state.view === 'pages' ? 'Download hasil edit' : 'Download tab ini';
   $('saveas').textContent = layoutView ? 'Simpan hasil ke folder…' : 'Simpan ke folder…';
@@ -1108,7 +1238,7 @@ function drawOutline(s) {
     ctx.strokeStyle = c.mirrored ? '#C9B65A' : '#004080';
     ctx.lineWidth = 1;
     ctx.strokeRect(X(x0) + 0.5, Y(y1) + 0.5, (x1 - x0) * k - 1, (y1 - y0) * k - 1);
-    if (!c.mirrored) {
+    if (!c.mirrored || state.mode === 'pagetool') {
       const fs = Math.max(10, Math.min(48, Math.min(x1 - x0, y1 - y0) * k * 0.35));
       ctx.fillStyle = '#004080';
       ctx.font = `${fs}px Anton, sans-serif`;
@@ -1141,10 +1271,12 @@ async function drawPicture() {
   let bytes = d.bytes;
   if (state.view === 'picture') {
     if (!state.layout) return clearCanvas();
-    const key = d.id + '|' + JSON.stringify(job());
+    // Numbering previews only as far as the page being looked at, in steps of 20 copies.
+    const copies = state.mode === 'stamp' ? Math.ceil((state.sheet + 1) / (val('ntwo') ? 40 : 20)) * 20 : 0;
+    const key = d.id + '|' + JSON.stringify(job()) + '|' + copies;
     if (!preview || preview.key !== key) {
       try {
-        preview = { key, bytes: state.engine.impose(d.bytes.slice(), JSON.stringify(job())) };
+        preview = { key, bytes: state.mode === 'stamp' ? state.engine.stamp(d.bytes.slice(), JSON.stringify(stampJob(copies))) : state.engine.impose(d.bytes.slice(), JSON.stringify(job())) };
       } catch (e) {
         return say(String(e.message || e), true);
       }
@@ -2148,6 +2280,9 @@ async function apply() {
       plt = r.files;
       cutNote = ` Garis potong: ${r.traces} bentuk dilacak${r.cuts ? '' : ' (tidak ada yang bisa dipotong, cek jarak/latar)'}.`;
       if (plt.length) cutNote += ` File PLT: ${plt.map((f) => f.name).join(', ')} (ikut terunduh saat PDF disimpan).`;
+    } else if (j.mode === 'stamp') {
+      out = state.engine.stamp(d.bytes.slice(), JSON.stringify(j.stamp));
+      if (j.stamp.kind === 'numbering') cutNote = ' Untuk tumpukan potong yang urut, lanjutkan dengan Unique Collate.';
     } else {
       out = state.engine.impose(d.bytes.slice(), JSON.stringify(j));
     }

@@ -78,6 +78,11 @@ export function pageSizes(pdf: Uint8Array): string;
 export function preflight(pdf: Uint8Array): string;
 
 /**
+ * `stamp(pdfBytes, stampJson)`: numbered copies, page numbers or a proof.
+ */
+export function stamp(pdf: Uint8Array, stamp_json: string): Uint8Array;
+
+/**
  * `traceCut(rgba, width, height, needJson, cutJson)`: the cut lines of one drawing (straight
  * RGBA from a canvas), as JSON to collect for `imposeCut`.
  */
@@ -107,6 +112,7 @@ export interface InitOutput {
     readonly outlineText: (a: number, b: number) => [number, number, number];
     readonly pageSizes: (a: number, b: number) => [number, number, number, number];
     readonly preflight: (a: number, b: number) => [number, number, number, number];
+    readonly stamp: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly traceCut: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly version: () => [number, number];
     readonly __wbindgen_exn_store: (a: number) => void;
