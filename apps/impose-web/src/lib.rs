@@ -10,6 +10,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod data;
 pub mod stamp;
 
 use std::sync::Arc;
@@ -61,6 +62,9 @@ pub struct Job {
     pub copies: Option<usize>,
     /// Step & repeat: turn whole rows a quarter turn where that fits more copies.
     pub rotate: Option<bool>,
+    /// Gang sheet on a roll: the sheet height is the longest sheet, each cut to its content.
+    #[serde(default)]
+    pub roll: Option<bool>,
     /// Step & repeat / n-up / cut & stack: page scale in percent (default 100).
     pub scale_percent: Option<f64>,
     /// Step & repeat: scale each page to fill the fixed `cell_mm`, keeping its shape.
@@ -170,6 +174,7 @@ fn gang(job: &Job) -> Result<Gang, String> {
         layout: step_repeat(job, Fill::Sequential)?,
         quantities: job.quantities.clone().ok_or_else(|| bad("a gang sheet needs quantities"))?,
         rotate: job.rotate.unwrap_or(false),
+        roll: job.roll.unwrap_or(false),
     })
 }
 
@@ -1011,6 +1016,18 @@ mod wasm {
         to_json(&made.files)
     }
 
+    /// `overlay(pdfBytes, topBytes, under)`: the second file over (or under) every page.
+    #[wasm_bindgen]
+    pub fn overlay(pdf: Vec<u8>, top: Vec<u8>, under: bool) -> Result<Vec<u8>, JsError> {
+        super::data::overlay(pdf, top, under).map_err(js)
+    }
+
+    /// `grayPdf(pixels, pagesJson)`: grey pictures back into a black-only PDF.
+    #[wasm_bindgen(js_name = grayPdf)]
+    pub fn gray_pdf(pixels: &[u8], pages_json: &str) -> Result<Vec<u8>, JsError> {
+        super::data::gray_pdf(pixels, &parse::<Vec<super::data::GrayPage>>("pages", pages_json)?).map_err(js)
+    }
+
     /// `stamp(pdfBytes, stampJson)`: numbered copies, page numbers or a proof.
     #[wasm_bindgen(js_name = stamp)]
     pub fn stamp_pages(pdf: Vec<u8>, stamp_json: &str) -> Result<Vec<u8>, JsError> {
@@ -1086,6 +1103,8 @@ mod wasm {
     }
 }
 
+#[cfg(test)]
+mod data_tests;
 #[cfg(test)]
 mod stamp_tests;
 #[cfg(test)]

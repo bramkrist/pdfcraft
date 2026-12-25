@@ -19,6 +19,9 @@ pub struct Gang {
     pub quantities: Vec<usize>,
     /// Turn tall pieces a quarter turn so that rows are low and hold more.
     pub rotate: bool,
+    /// The sheet is a roll: its height is the longest piece of it that may be cut off, and
+    /// each output sheet is only as long as what is on it.
+    pub roll: bool,
 }
 
 struct Piece {
@@ -116,9 +119,14 @@ pub fn gang(sizes: &[(f64, f64)], spec: &Gang) -> Result<Vec<Sheet>, ImposeError
     let mut out = Vec::with_capacity(filled.len());
     for (sheet, &height) in filled.iter().enumerate() {
         let on_sheet = || shelves.iter().filter(move |s| s.sheet == sheet);
-        // The block of rows is centred on the sheet's usable area.
+        // The block of rows is centred on the sheet's usable area; a roll is cut to it.
         let width = on_sheet().map(|s| s.used).fold(0.0, f64::max);
-        let (left, top) = (m.left + (uw - width) / 2.0, sh - m.top - (uh - height) / 2.0);
+        let mut layout = layout.clone();
+        if spec.roll {
+            layout.sheet.1 = height + m.top + m.bottom;
+        }
+        let slack = if spec.roll { 0.0 } else { (uh - height) / 2.0 };
+        let (left, top) = (m.left + (uw - width) / 2.0, layout.sheet.1 - m.top - slack);
         let (mut cells, mut slots, mut turns): (Vec<Rect>, Vec<_>, Vec<_>) = Default::default();
         for s in on_sheet() {
             for &(i, x) in &s.pieces {
@@ -129,7 +137,7 @@ pub fn gang(sizes: &[(f64, f64)], spec: &Gang) -> Result<Vec<Sheet>, ImposeError
                 turns.push(if p.turned { Turn::Ccw } else { Turn::None });
             }
         }
-        out.push(build_turned(layout, &cells, &slots, &turns));
+        out.push(build_turned(&layout, &cells, &slots, &turns));
     }
     Ok(out)
 }

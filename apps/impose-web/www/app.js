@@ -26,6 +26,7 @@ const MODES = [
   ['gang', 'Gang sheet'],
   ['stamp', 'Nomor & proof'],
   ['pagetool', 'Alat halaman'],
+  ['finish', 'Tumpuk & export'],
 ];
 // The page tools share one mode button; the job's mode is the tool itself.
 const PAGE_TOOLS = [
@@ -40,7 +41,7 @@ const PAGE_TOOLS = [
 const MODE_TAG = {
   repeat: 'STEPREPEAT', sequential: 'NUP', 'cut-stack': 'UNIQUECOLLATE', booklet: 'BOOKLET', bleed: 'BLEED', manual: 'MANUAL',
   shuffle: 'SHUFFLE', reverse: 'REVERSE', 'trim-shift': 'TRIMSHIFT', tile: 'TILES',
-  resize: 'RESIZE', flip: 'FLIP', align: 'ALIGN', gang: 'GANG', stamp: 'STAMP',
+  resize: 'RESIZE', flip: 'FLIP', align: 'ALIGN', gang: 'GANG', stamp: 'STAMP', finish: 'FINISH',
 };
 /** Whether the current mode makes pages (one per output page) rather than press sheets. */
 const pageMode = () => state.mode === 'bleed' || state.mode === 'pagetool';
@@ -304,6 +305,8 @@ function renderOptions() {
       ${num('gy', 'Jarak baris (mm)', 0, 'min="0"')}
       ${num('bleed', 'Bleed di file (mm)', 0, 'min="0"')}
       ${chk('rotate', 'Boleh putar 90° supaya lebih rapat', true)}
+      ${chk('roll', 'Bahan roll: panjang lembar mengikuti isi', false)}
+      <p class="hint full">Untuk roll: pakai ukuran custom, lebar = lebar bahan, tinggi = panjang maksimum (≤ 5080 mm).</p>
     </div>${markFields()}`;
   } else if (state.mode === 'stamp') {
     const d = activeDoc();
@@ -311,7 +314,7 @@ function renderOptions() {
     const note = `${d ? d.name.split(' › ')[0] : 'file'} · ${fmt(w, 0)}×${fmt(h, 0)} mm · ${new Date().toLocaleDateString('id-ID')}`;
     const group = (k, html) => `<div class="full stgroup" data-st="${k}"><div class="field">${html}</div></div>`;
     body = `<h2>Nomor &amp; proof</h2><div class="field">
-      ${sel('stype', 'Yang dicetak', [['numbering', 'Numbering nota / tiket'], ['page-numbers', 'Nomor halaman'], ['proof', 'Proof untuk customer']], 'numbering', 'full')}
+      ${sel('stype', 'Yang dicetak', [['numbering', 'Numbering nota / tiket'], ['page-numbers', 'Nomor halaman'], ['proof', 'Proof untuk customer'], ['data', 'Variable data (CSV) + QR / barcode']], 'numbering', 'full')}
       ${group('numbering', `
         ${num('ncount', 'Jumlah lembar', 100, 'min="1" max="2000" step="1"')}
         ${num('nstart', 'Mulai dari', 1, 'min="0" step="1"')}
@@ -326,6 +329,19 @@ function renderOptions() {
         ${chk('nbold', 'Tebal', false)}
         ${chk('ntwo', 'Halaman 2 = belakang tiap lembar', false)}
         <p class="hint full">Yang digandakan halaman 1 (dan 2 sebagai belakang). Tinta K saja. Sesudahnya pakai Unique Collate supaya tumpukan potong tetap urut.</p>`)}
+      ${group('data', `
+        <div class="full"><label class="l" for="o-csv">Data (baris pertama = judul kolom)</label><textarea id="o-csv" data-k="csv" rows="6" style="width:100%" placeholder="nama,kode">nama,kode
+Budi,PXL-001
+Siti,PXL-002</textarea></div>
+        <div class="full"><label class="l" for="o-csvfile">atau ambil dari file .csv</label><input type="file" id="o-csvfile" accept=".csv,.txt,text/csv"></div>
+        ${[1, 2, 3, 4].map((i) => `
+          <div class="full"><label class="l" for="o-f${i}text">Isian ${i} (kosong = tidak dipakai)</label><input type="text" id="o-f${i}text" data-k="f${i}text" value="${['{nama}', '{kode}', '', ''][i - 1]}"></div>
+          ${sel(`f${i}kind`, 'Jenis', [['text', 'Teks'], ['qr', 'QR code'], ['code128', 'Barcode 128']], ['text', 'qr', 'text', 'text'][i - 1])}
+          ${num(`f${i}size`, 'Teks: pt · kode: lebar mm', [12, 20, 10, 10][i - 1], 'min="2"')}
+          ${num(`f${i}x`, 'Dari kiri (mm)', 5, 'min="0"')}
+          ${num(`f${i}y`, 'Dari atas (mm)', [5, 15, 40, 46][i - 1], 'min="0"')}`).join('')}
+        ${chk('dtwo', 'Halaman 2 = belakang tiap lembar', false)}
+        <p class="hint full">Tulis {judul kolom} di isian, boleh digabung teks lain. Satu baris data = satu lembar (maks 2000).</p>`)}
       ${group('page-numbers', `
         ${sel('pnpos', 'Posisi', [['4', 'Bawah tengah'], ['3', 'Bawah kiri'], ['5', 'Bawah kanan'], ['1', 'Atas tengah'], ['0', 'Atas kiri'], ['2', 'Atas kanan']], '4', 'full')}
         ${num('pnstart', 'Mulai dari', 1, 'min="0" step="1"')}
@@ -379,6 +395,22 @@ function renderOptions() {
         ${num('aldeg', 'Putar (derajat, + = lawan jarum jam)', 0, 'step="0.05" min="-5" max="5"')}
       </div><p class="hint">Untuk mesin yang cetak belakangnya meleset atau miring.</p>`)}
     </div><p class="hint">Hasilnya dokumen baru (tab baru); file ini tidak berubah. Link & bookmark tidak ikut.</p>`;
+  } else if (state.mode === 'finish') {
+    const grp = (k, html) => `<div class="full fngroup" data-fn="${k}"><div class="field">${html}</div></div>`;
+    body = `<h2>Tumpuk &amp; export</h2><div class="field">
+      ${sel('fntool', 'Alat', [['overlay', 'Tumpuk PDF lain (overlay)'], ['gray', 'Jadikan hitam-putih'], ['images', 'Export gambar (PNG / JPG / TIFF)']], 'overlay', 'full')}
+      ${grp('overlay', `
+        <div class="full"><label class="l" for="o-ovfile">PDF yang ditumpuk</label><input type="file" id="o-ovfile" accept="application/pdf,.pdf"><p class="hint" id="ovname">${state.overlay ? esc(state.overlay.name) : 'Belum dipilih'}</p></div>
+        ${chk('ovunder', 'Taruh di bawah (underlay)', false)}
+        <p class="hint full">Ditaruh di tengah tiap halaman, ukuran asli. Kalau halamannya lebih sedikit, diulang.</p>`)}
+      ${grp('gray', `
+        ${sel('gdpi', 'Resolusi', [['200', '200 dpi'], ['300', '300 dpi'], ['450', '450 dpi']], '300', 'full')}
+        <p class="hint full">Halaman diubah jadi gambar abu-abu (hanya plate K). Teks dan vektor ikut jadi gambar, jadi pakai 300 dpi ke atas.</p>`)}
+      ${grp('images', `
+        ${sel('imfmt', 'Format', [['png', 'PNG'], ['jpg', 'JPG'], ['tiff', 'TIFF (tanpa kompresi)']], 'png')}
+        ${sel('imdpi', 'Resolusi', [['72', '72 dpi'], ['150', '150 dpi'], ['300', '300 dpi']], '150')}
+        <p class="hint full">Warna RGB (untuk preview / kirim ke customer, bukan untuk separasi). Lebih dari 1 halaman jadi ZIP. Tombol "Terapkan" langsung mengunduh.</p>`)}
+    </div>`;
   } else if (state.mode === 'bleed') {
     body = `<h2>Bleed</h2><div class="field">
       ${num('add', 'Bleed (mm)', 3, 'min="0"')}
@@ -389,6 +421,23 @@ function renderOptions() {
   if (state.mode === 'manual') manualFieldsFromDoc();
   if (state.mode === 'pagetool') syncPageTool();
   if (state.mode === 'stamp') syncStamp();
+  if (state.mode === 'finish') syncFinish();
+  const csvFile = $('o-csvfile');
+  if (csvFile) csvFile.addEventListener('change', async () => {
+    const f = csvFile.files[0];
+    if (!f) return;
+    if (f.size > 1 << 20) return say('File data lebih dari 1 MB.', true);
+    document.querySelector('[data-k="csv"]').value = await f.text();
+    recompute();
+  });
+  const ovFile = $('o-ovfile');
+  if (ovFile) ovFile.addEventListener('change', async () => {
+    const f = ovFile.files[0];
+    if (!f) return;
+    state.overlay = { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), v: (state.overlay?.v || 0) + 1 };
+    $('ovname').textContent = f.name;
+    recompute();
+  });
   const fb = fileBleed(activeDoc());
   const bleedInput = document.querySelector('[data-k="bleed"]');
   if (fb !== null && bleedInput) bleedInput.value = fb;
@@ -404,6 +453,7 @@ function renderOptions() {
     if (state.mode === 'manual' && !['mpage', 'snap'].includes(el.dataset.k)) manualSheetFromFields();
     if (state.mode === 'pagetool') syncPageTool();
     if (state.mode === 'stamp') syncStamp();
+    if (state.mode === 'finish') syncFinish();
     recompute();
   }));
   recompute();
@@ -501,6 +551,23 @@ function syncStamp() {
   document.querySelectorAll('.stgroup').forEach((g) => { g.hidden = g.dataset.st !== kind; });
 }
 
+function syncFinish() {
+  const tool = val('fntool');
+  document.querySelectorAll('.fngroup').forEach((g) => { g.hidden = g.dataset.fn !== tool; });
+}
+
+/** The data lines that hold something (the first is the heading). */
+function csvLines() {
+  return String(val('csv') ?? '').split(/\r?\n/).filter((l) => l.replace(/[,;\t]/g, '').trim());
+}
+
+/** A finishing tool lays nothing out: its "sheets" are the document's own pages. */
+function finishLayout(d) {
+  if (val('fntool') === 'overlay' && !state.overlay) return null;
+  const sheets = d.sizes.map((size, i) => ({ size_mm: size, cells: [{ page: i, rect_mm: [0, 0, size[0], size[1]], turn: 0, mirrored: false }], marks_mm: [] }));
+  return { sheets, sheet_count: sheets.length, up_per_sheet: 1 };
+}
+
 /** What the stamp panel asks to print. `copies` limits the numbering, for the preview. */
 function stampJob(copies = Infinity) {
   const kind = val('stype') || 'numbering';
@@ -508,6 +575,14 @@ function stampJob(copies = Infinity) {
     return { kind, with_total: !!val('pntotal'), start: numOr('pnstart', 1), position: Number(val('pnpos')), size_pt: numOr('pnsize', 9), margin_mm: numOr('pnmargin', 7) };
   }
   if (kind === 'proof') return { kind, word: val('pword') || 'PROOF', note: val('pnote') || '' };
+  if (kind === 'data') {
+    const fields = [1, 2, 3, 4].filter((i) => String(val(`f${i}text`) || '').trim()).map((i) => ({
+      text: val(`f${i}text`), kind: val(`f${i}kind`), x_mm: numOr(`f${i}x`, 5), y_mm: numOr(`f${i}y`, 5), size: numOr(`f${i}size`, 12),
+    }));
+    // A preview reads only the first rows.
+    const csv = copies === Infinity ? String(val('csv') ?? '') : csvLines().slice(0, copies + 1).join('\n');
+    return { kind, csv, fields, two_sided: !!val('dtwo') };
+  }
   const places = [[numOr('nx', 5), numOr('ny', 5)]];
   if (val('nx2') !== '' && val('ny2') !== '') places.push([numOr('nx2', 0), numOr('ny2', 0)]);
   return {
@@ -528,10 +603,12 @@ function stampJob(copies = Infinity) {
 function stampLayout(d) {
   const j = stampJob();
   const pages = d.sizes.map((size, i) => [size, i]);
-  const count = j.kind === 'numbering' ? j.count * (j.two_sided ? 2 : 1) : pages.length;
+  const copied = j.kind === 'numbering' || j.kind === 'data';
+  const copies = j.kind === 'data' ? csvLines().length - 1 : j.count;
+  const count = copied ? copies * (j.two_sided ? 2 : 1) : pages.length;
   if (!(count >= 1 && count <= 4000)) return null;
   const sheets = Array.from({ length: count }, (_, i) => {
-    const [size, page] = pages[j.kind === 'numbering' ? (j.two_sided ? i % 2 : 0) : i] || pages[0];
+    const [size, page] = pages[copied ? (j.two_sided ? i % 2 : 0) : i] || pages[0];
     return { size_mm: size, cells: [{ page, rect_mm: [0, 0, size[0], size[1]], turn: 0, mirrored: false }], marks_mm: [] };
   });
   return { sheets, sheet_count: count, up_per_sheet: 1 };
@@ -573,6 +650,7 @@ function job() {
   syncBig();
   if (state.mode === 'pagetool') return pageToolJob();
   if (state.mode === 'stamp') return { mode: 'stamp', stamp: stampJob() };
+  if (state.mode === 'finish') return { mode: 'finish', tool: val('fntool') || 'overlay', under: !!val('ovunder'), overlay: state.overlay?.v || 0, dpi: Number(val('gdpi') || 300) };
   const j = { mode: state.mode };
   if (state.mode === 'bleed') {
     j.add_bleed_mm = numOr('add', 3);
@@ -611,6 +689,7 @@ function job() {
     j.gutter_mm = [numOr('gx', 0), numOr('gy', 0)];
     j.bleed_mm = numOr('bleed', 0);
     j.rotate = !!val('rotate');
+    j.roll = !!val('roll');
     j.quantities = quantities();
     const marks = marksJob();
     if (marks) j.marks = marks;
@@ -1057,7 +1136,7 @@ function recompute() {
   const d = activeDoc();
   if (state.engine && d) {
     try {
-      state.layout = state.mode === 'stamp' ? stampLayout(d) : JSON.parse(state.engine.layout(JSON.stringify(d.sizes), JSON.stringify(job())));
+      state.layout = state.mode === 'stamp' ? stampLayout(d) : state.mode === 'finish' ? finishLayout(d) : JSON.parse(state.engine.layout(JSON.stringify(d.sizes), JSON.stringify(job())));
     } catch (e) {
       say(String(e.message || e), true);
     }
@@ -1102,7 +1181,7 @@ function draw() {
   $('apply').disabled = !L || state.busy || (blocked && !$('ack').checked);
   // In a layout view the buttons save the imposed result; elsewhere the tab itself.
   // A stamp has no outline to draw: its layout view is always the picture.
-  if (state.mode === 'stamp' && state.view === 'layout') state.view = 'picture';
+  if ((state.mode === 'stamp' || state.mode === 'finish') && state.view === 'layout') state.view = 'picture';
   $('views').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === state.view)));
   const layoutView = state.view === 'layout' || state.view === 'picture';
   $('download').textContent = layoutView ? 'Download hasil impose' : state.view === 'pages' ? 'Download hasil edit' : 'Download tab ini';
@@ -1272,11 +1351,12 @@ async function drawPicture() {
   if (state.view === 'picture') {
     if (!state.layout) return clearCanvas();
     // Numbering previews only as far as the page being looked at, in steps of 20 copies.
-    const copies = state.mode === 'stamp' ? Math.ceil((state.sheet + 1) / (val('ntwo') ? 40 : 20)) * 20 : 0;
+    const copies = state.mode === 'stamp' ? Math.ceil((state.sheet + 1) / (val(val('stype') === 'data' ? 'dtwo' : 'ntwo') ? 40 : 20)) * 20 : 0;
     const key = d.id + '|' + JSON.stringify(job()) + '|' + copies;
     if (!preview || preview.key !== key) {
       try {
-        preview = { key, bytes: state.mode === 'stamp' ? state.engine.stamp(d.bytes.slice(), JSON.stringify(stampJob(copies))) : state.engine.impose(d.bytes.slice(), JSON.stringify(job())) };
+        preview = { key, bytes: state.mode === 'stamp' ? state.engine.stamp(d.bytes.slice(), JSON.stringify(stampJob(copies)))
+          : state.mode === 'finish' ? finishPreview(d) : state.engine.impose(d.bytes.slice(), JSON.stringify(job())) };
       } catch (e) {
         return say(String(e.message || e), true);
       }
@@ -2271,6 +2351,10 @@ async function apply() {
   await new Promise((r) => setTimeout(r, 20));
   try {
     const j = job();
+    if (j.mode === 'finish' && j.tool === 'images') {
+      note = [await exportPictures(d), false, true];
+      return null;
+    }
     const t0 = performance.now();
     const cut = cutJob();
     let out, cutNote = '', plt = [];
@@ -2283,6 +2367,11 @@ async function apply() {
     } else if (j.mode === 'stamp') {
       out = state.engine.stamp(d.bytes.slice(), JSON.stringify(j.stamp));
       if (j.stamp.kind === 'numbering') cutNote = ' Untuk tumpukan potong yang urut, lanjutkan dengan Unique Collate.';
+    } else if (j.mode === 'finish' && j.tool === 'gray') {
+      const lib = await import(A('finish.js'));
+      out = await lib.grayPdf(state.engine, await pdfDoc(d.bytes), j.dpi, progress);
+    } else if (j.mode === 'finish') {
+      out = state.engine.overlay(d.bytes.slice(), state.overlay.bytes.slice(), j.under);
     } else {
       out = state.engine.impose(d.bytes.slice(), JSON.stringify(j));
     }
@@ -2326,6 +2415,25 @@ async function apply() {
   return nd;
 }
 
+const progress = (n, total) => say(`Menggambar halaman ${n} dari ${total}…`);
+
+/** The overlay is shown as it will be; grey and picture export show the pages as they are. */
+function finishPreview(d) {
+  return val('fntool') === 'overlay' && state.overlay ? state.engine.overlay(d.bytes.slice(), state.overlay.bytes.slice(), !!val('ovunder')) : d.bytes;
+}
+
+async function exportPictures(d) {
+  const lib = await import(A('finish.js'));
+  const root = fileName(d).replace(/\.pdf$/i, '');
+  const file = await lib.pictures(await pdfDoc(d.bytes), val('imfmt'), Number(val('imdpi')), root, progress);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file.blob);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return `Terunduh: ${file.name}`;
+}
+
 function fileName(d) {
   const root = d.name.split(' › ')[0] || 'impose';
   return `${root}${d.tags.length ? '_' + d.tags.join('_') : ''}.pdf`;
@@ -2340,6 +2448,11 @@ async function exportFile(saveAs) {
   if (!d0) return;
   const picker = saveAs && 'showSaveFilePicker' in window;
   const layoutView = state.view === 'layout' || state.view === 'picture';
+  // Picture export downloads by itself; there is no PDF to save.
+  if (layoutView && state.mode === 'finish' && val('fntool') === 'images') {
+    await apply();
+    return;
+  }
   // The folder picker needs the click itself, so ask for the place before the work starts.
   let handle = null;
   if (picker) {

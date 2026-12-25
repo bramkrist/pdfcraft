@@ -51,15 +51,22 @@ pub enum Stamp {
     /// A faint word across every page and a line at its foot (file name, size, date), for a
     /// customer to approve.
     Proof { word: String, note: String },
+    /// One copy of the first page per row of `csv`, with the row's values printed on it.
+    Data {
+        csv: String,
+        fields: Vec<crate::data::Field>,
+        #[serde(default)]
+        two_sided: bool,
+    },
 }
 
-fn save(doc: &Document) -> Result<Vec<u8>, String> {
+pub(crate) fn save(doc: &Document) -> Result<Vec<u8>, String> {
     pdfcraft_cos::write_full(doc, &SaveOptions::default()).map_err(|e| e.to_string())
 }
 
 /// The part of the text size a capital or a digit stands above its baseline: how far below the
 /// top a first baseline sits.
-const ASCENT: f64 = 0.727;
+pub(crate) const ASCENT: f64 = 0.727;
 /// Longest prefix, suffix or watermark, and longest note, in characters.
 const MAX_TEXT: usize = 40;
 const MAX_NOTE: usize = 200;
@@ -67,7 +74,7 @@ const NOTE_PT: f64 = 6.0;
 
 /// A new document whose pages are the source pages `order` (0-based), each drawn as it is seen
 /// (rotation and crop applied). A page used many times is stored once.
-fn copies_of(src: &Document, order: &[usize]) -> Result<Document, String> {
+pub(crate) fn copies_of(src: &Document, order: &[usize]) -> Result<Document, String> {
     let sizes = pdfcraft_print::page_sizes(src);
     let sheets: Vec<Sheet> = order
         .iter()
@@ -85,21 +92,21 @@ fn copies_of(src: &Document, order: &[usize]) -> Result<Document, String> {
 }
 
 /// The first character the embedded font has no glyph for.
-fn undrawable(text: &str) -> Option<char> {
+pub(crate) fn undrawable(text: &str) -> Option<char> {
     let font = skrifa::FontRef::new(INTER_REGULAR).ok();
     let map = font.as_ref().map(|f| f.charmap());
     text.chars().find(|c| map.as_ref().and_then(|m| m.map(*c)).is_none())
 }
 
 /// Inter, embedded once for the whole document, for a fixed set of characters.
-struct Face {
-    font: ObjRef,
+pub(crate) struct Face {
+    pub(crate) font: ObjRef,
     /// The character at index `i` has the code `i + 1`.
     chars: Vec<char>,
 }
 
 impl Face {
-    fn new(doc: &mut Document, text: &str) -> Result<Self, String> {
+    pub(crate) fn new(doc: &mut Document, text: &str) -> Result<Self, String> {
         let font = skrifa::FontRef::new(INTER_REGULAR).map_err(|e| e.to_string())?;
         let mut chars: Vec<char> = text.chars().collect();
         chars.sort_unstable();
@@ -116,7 +123,7 @@ impl Face {
     }
 
     /// `text` as the hex string that shows it.
-    fn hex(&self, text: &str) -> Result<String, String> {
+    pub(crate) fn hex(&self, text: &str) -> Result<String, String> {
         text.chars()
             .map(|c| {
                 let i = self.chars.binary_search(&c).map_err(|_| bad(format!("no code for {c:?}")))?;
@@ -127,7 +134,7 @@ impl Face {
 }
 
 /// One line of text in black ink only, at the text matrix `at`. Bold is the letters stroked too.
-fn line(hex: &str, size: f64, at: [f64; 6], bold: bool) -> String {
+pub(crate) fn line(hex: &str, size: f64, at: [f64; 6], bold: bool) -> String {
     let [a, b, c, d, e, f] = at;
     let stroke = if bold { format!("0 0 0 1 K {:.3} w 2 Tr ", size * 0.035) } else { String::new() };
     format!("q 0 0 0 1 k BT /FStamp {size:.3} Tf {stroke}{a:.5} {b:.5} {c:.5} {d:.5} {e:.3} {f:.3} Tm <{hex}> Tj ET Q\n")
@@ -135,7 +142,7 @@ fn line(hex: &str, size: f64, at: [f64; 6], bold: bool) -> String {
 
 /// `content` over the page, with the font as `/FStamp` and `state` as `/GStamp`. Only for pages
 /// [`copies_of`] made: they have a direct resource dictionary and balanced content.
-fn draw(doc: &mut Document, page: ObjRef, font: ObjRef, state: Option<ObjRef>, content: &str) -> Result<(), String> {
+pub(crate) fn draw(doc: &mut Document, page: ObjRef, font: ObjRef, state: Option<ObjRef>, content: &str) -> Result<(), String> {
     let stream = doc.add(Object::Stream(Stream::flate(Dict::new(), content.as_bytes())));
     let dict = doc.get(page).as_dict().cloned().ok_or_else(|| bad("page lost"))?;
     let mut resources = dict.get(b"Resources").and_then(|r| doc.resolve(r).as_dict().cloned()).unwrap_or_default();
@@ -238,6 +245,7 @@ pub fn stamp(pdf: Vec<u8>, what: &Stamp) -> Result<Vec<u8>, String> {
             save(&doc)
         }
         Stamp::Proof { word, note } => proof(pdf, word, note),
+        Stamp::Data { csv, fields, two_sided } => crate::data::merge(pdf, csv, fields, *two_sided),
     }
 }
 

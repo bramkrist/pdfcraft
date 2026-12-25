@@ -4516,11 +4516,13 @@ version = "0.18.1"
 dependencies = [
  "pdfcraft-content",
  "pdfcraft-cos",
+ "pdfcraft-create",
  "pdfcraft-fonts",
  "pdfcraft-impose",
  "pdfcraft-organize",
  "pdfcraft-prepress",
  "pdfcraft-print",
+ "qrcode",
  "serde",
  "serde_json",
  "skrifa 0.44.0",

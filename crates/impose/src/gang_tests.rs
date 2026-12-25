@@ -1,7 +1,7 @@
 use super::*;
 
 fn spec(q: &[usize], rotate: bool) -> Gang {
-    Gang { layout: StepRepeat::new((300.0, 200.0)), quantities: q.to_vec(), rotate }
+    Gang { layout: StepRepeat::new((300.0, 200.0)), quantities: q.to_vec(), rotate, roll: false }
 }
 
 /// Footprints of the placed pieces, to check that none overlap or leave the sheet.
@@ -54,4 +54,16 @@ fn bad_jobs_are_refused() {
     // Too wide upright, fits turned.
     assert!(gang(&[(100.0, 250.0)], &spec(&[1], false)).is_err());
     assert_eq!(gang(&[(100.0, 250.0)], &spec(&[1], true)).unwrap().len(), 1);
+}
+
+#[test]
+fn a_roll_sheet_is_only_as_long_as_its_pieces() {
+    // Three 100 x 60 pieces make one row on a 300 mm wide roll.
+    let mut job = spec(&[3], false);
+    job.layout.sheet = (300.0, 2000.0);
+    job.roll = true;
+    let sheets = gang(&[(100.0, 60.0)], &job).unwrap();
+    assert_eq!(sheets.len(), 1);
+    assert_eq!(sheets[0].size, (300.0, 60.0));
+    assert!(boxes(&sheets[0]).iter().all(|b| b[1].abs() < 1e-6 && (b[3] - 60.0).abs() < 1e-6));
 }
