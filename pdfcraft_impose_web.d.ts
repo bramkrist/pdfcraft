@@ -38,6 +38,11 @@ export function cutNeeds(pdf: Uint8Array, job_json: string, cut_json: string): s
 export function cutterFiles(pdf: Uint8Array, job_json: string, cut_json: string, outlines_json: string): string;
 
 /**
+ * `grayPdf(pixels, pagesJson)`: grey pictures back into a black-only PDF.
+ */
+export function grayPdf(pixels: Uint8Array, pages_json: string): Uint8Array;
+
+/**
  * `impose(pdfBytes, jobJson)`: the imposed PDF bytes.
  */
 export function impose(pdf: Uint8Array, job_json: string): Uint8Array;
@@ -66,6 +71,11 @@ export function manageInks(pdf: Uint8Array, actions_json: string): Converted;
  * `outlineText(pdfBytes)`: `{ bytes, report }`, every embedded-font glyph as a path.
  */
 export function outlineText(pdf: Uint8Array): Converted;
+
+/**
+ * `overlay(pdfBytes, topBytes, under)`: the second file over (or under) every page.
+ */
+export function overlay(pdf: Uint8Array, top: Uint8Array, under: boolean): Uint8Array;
 
 /**
  * `pageSizes(pdfBytes)`: `[[w, h], ...]` in mm, as JSON.
@@ -104,12 +114,14 @@ export interface InitOutput {
     readonly cropPages: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly cutNeeds: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly cutterFiles: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
+    readonly grayPdf: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly impose: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly imposeCut: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly layout: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly layoutPdf: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly manageInks: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly outlineText: (a: number, b: number) => [number, number, number];
+    readonly overlay: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly pageSizes: (a: number, b: number) => [number, number, number, number];
     readonly preflight: (a: number, b: number) => [number, number, number, number];
     readonly stamp: (a: number, b: number, c: number, d: number) => [number, number, number, number];

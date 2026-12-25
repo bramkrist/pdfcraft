@@ -166,6 +166,26 @@ export function cutterFiles(pdf, job_json, cut_json, outlines_json) {
 }
 
 /**
+ * `grayPdf(pixels, pagesJson)`: grey pictures back into a black-only PDF.
+ * @param {Uint8Array} pixels
+ * @param {string} pages_json
+ * @returns {Uint8Array}
+ */
+export function grayPdf(pixels, pages_json) {
+    const ptr0 = passArray8ToWasm0(pixels, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passStringToWasm0(pages_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.grayPdf(ptr0, len0, ptr1, len1);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v3;
+}
+
+/**
  * `impose(pdfBytes, jobJson)`: the imposed PDF bytes.
  * @param {Uint8Array} pdf
  * @param {string} job_json
@@ -300,6 +320,27 @@ export function outlineText(pdf) {
         throw takeFromExternrefTable0(ret[1]);
     }
     return Converted.__wrap(ret[0]);
+}
+
+/**
+ * `overlay(pdfBytes, topBytes, under)`: the second file over (or under) every page.
+ * @param {Uint8Array} pdf
+ * @param {Uint8Array} top
+ * @param {boolean} under
+ * @returns {Uint8Array}
+ */
+export function overlay(pdf, top, under) {
+    const ptr0 = passArray8ToWasm0(pdf, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passArray8ToWasm0(top, wasm.__wbindgen_malloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.overlay(ptr0, len0, ptr1, len1, under);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v3;
 }
 
 /**
